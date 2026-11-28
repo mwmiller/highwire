@@ -64,7 +64,18 @@ defmodule HighWire.Timeline do
   alias HighWire.Chess
   alias HighWire.Contacts
   alias HighWire.CountWords
-  alias HighWire.SSB.{Client, Keys, MessageIndex, PrivateBox, Profile, Relations, Sidecar}
+
+  alias HighWire.SSB.{
+    Client,
+    Keys,
+    MessageIndex,
+    PrivateBox,
+    Profile,
+    Relations,
+    SecondWriter,
+    Sidecar
+  }
+
   alias HighWire.Suggester
   alias HighWire.ThreadGraph
   alias HighWireWeb.MessageText
@@ -1050,7 +1061,18 @@ defmodule HighWire.Timeline do
     {:reply, store_blob(state, bytes), state}
   end
 
+  # Every outbound message passes here, so the one check that keeps a
+  # second writer from forking the feed sits here too: a store another
+  # client is still appending to refuses the publish before the engine
+  # signs anything.
   def handle_call({:publish_content, content}, _from, state) do
+    case SecondWriter.check() do
+      :ok -> publish_to_engine(state, content)
+      {:error, _reason} = error -> {:reply, error, state}
+    end
+  end
+
+  defp publish_to_engine(state, content) do
     with true <- is_pid(state.client),
          true <- Process.alive?(state.client) do
       case Client.call(state.client, ["publish"], [content], 10_000) do

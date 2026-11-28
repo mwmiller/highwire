@@ -20,6 +20,7 @@ defmodule HighWire.Application do
         else
           []
         end ++
+        [HighWire.SSB.SecondWriter] ++
         [
           HighWire.Suggester,
           HighWire.SearchIndex,

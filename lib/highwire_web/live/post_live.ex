@@ -420,6 +420,10 @@ defmodule HighWireWeb.PostLive do
 
   defp reply_error(:offline), do: "Still connecting. Try again in a moment."
 
+  defp reply_error({:second_writer, path}),
+    do:
+      "Another client is still writing this feed from #{path}. Close it, or move that store aside, before replying."
+
   defp reply_error({:too_many_recipients, count, limit}),
     do: "A private message reaches #{limit} people; this thread has #{count}. Nothing was sent."
 
@@ -435,6 +439,9 @@ defmodule HighWireWeb.PostLive do
   # so it names what happened beside the thread it emptied.
   defp like_error(:offline),
     do: "That like didn't go through: not connected yet. Try again in a moment."
+
+  defp like_error({:second_writer, path}),
+    do: "That like didn't go through: another client is still writing this feed from #{path}."
 
   defp like_error({:too_many_recipients, count, limit}),
     do:
