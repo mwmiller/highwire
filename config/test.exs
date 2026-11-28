@@ -41,6 +41,11 @@ config :logger, level: :error
 
 config :highwire, :ssb, enabled: false
 
+# Composer drafts write to the app home, and every case that types into
+# a composer shares that home: a draft kept by one would be restored by
+# the next. The cases that exercise drafts turn this back on.
+config :highwire, :drafts, enabled: false
+
 # The contact drain must never open its own SHS connection in tests —
 # there is no sidecar, and the real secret must never be dialed.
 config :highwire, :ssb, drain_connection: false

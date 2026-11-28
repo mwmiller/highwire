@@ -26,6 +26,7 @@ defmodule HighWireWeb.TimelineLive do
   alias HighWire.Avatar, as: Ident
   alias HighWire.Contacts
   alias HighWire.CountWords
+  alias HighWire.Drafts
   alias HighWire.Markdown
   alias HighWire.SearchIndex
   alias HighWire.SSB.Relations
@@ -128,6 +129,8 @@ defmodule HighWireWeb.TimelineLive do
       |> assign(:search_q_kicked, "")
       |> assign(:search_state, :idle)
       |> assign(:index_status, SearchIndex.status())
+      |> assign(:draft_loaded, false)
+      |> restore_compose()
       |> assign(engine_since: nil, engine_stalled: false)
       |> assign(engine_restarting: false, engine_note: nil)
       |> engine_watch()
@@ -177,7 +180,8 @@ defmodule HighWireWeb.TimelineLive do
         socket
       end
 
-    {:noreply, socket |> assign_payload(payload) |> maybe_load_page() |> merge_paged()}
+    {:noreply,
+     socket |> assign_payload(payload) |> restore_compose() |> maybe_load_page() |> merge_paged()}
   end
 
   def handle_info(:arrived_clear, socket) do
@@ -343,9 +347,13 @@ defmodule HighWireWeb.TimelineLive do
       case result do
         {:ok, _key} ->
           if private? do
-            assign(socket, compose: "", compose_error: nil, private_recipients: MapSet.new())
+            socket
+            |> assign(compose: "", compose_error: nil, private_recipients: MapSet.new())
+            |> clear_compose()
           else
-            assign(socket, compose: "", compose_error: nil)
+            socket
+            |> assign(compose: "", compose_error: nil)
+            |> clear_compose()
           end
 
         {:error, reason} ->
@@ -419,12 +427,14 @@ defmodule HighWireWeb.TimelineLive do
 
     # The private composer's recipient boxes ride the same change event,
     # so the selection survives the re-render a keystroke triggers.
-    if socket.assigns.view == :private do
-      {:noreply,
-       assign(socket, private_recipients: MapSet.new(Map.get(params, "recipients", [])))}
-    else
-      {:noreply, socket}
-    end
+    socket =
+      if socket.assigns.view == :private do
+        assign(socket, private_recipients: MapSet.new(Map.get(params, "recipients", [])))
+      else
+        socket
+      end
+
+    {:noreply, save_compose(socket)}
   end
 
   # The composer's mention popup: the Mentions hook saw a token started
@@ -1261,6 +1271,45 @@ defmodule HighWireWeb.TimelineLive do
 
       assign(socket, engine_since: since, engine_stalled: now - since >= @engine_grace_ms)
     end
+  end
+
+  # The box comes back the way the reader left it. A draft belongs to the
+  # identity that typed it, so it is fetched once — on the first payload
+  # that names the identity — and not again when later payloads land.
+  defp restore_compose(socket) do
+    if socket.assigns.draft_loaded or not is_binary(socket.assigns.self_id) do
+      socket
+    else
+      socket
+      |> assign(:draft_loaded, true)
+      |> put_compose(Drafts.get(socket.assigns.self_id, Drafts.compose_key()))
+    end
+  end
+
+  defp put_compose(socket, %{"body" => body} = draft) when is_binary(body) do
+    recipients = draft |> Map.get("recipients", []) |> List.wrap() |> MapSet.new()
+    assign(socket, compose: body, private_recipients: recipients)
+  end
+
+  defp put_compose(socket, _draft), do: socket
+
+  defp save_compose(socket) do
+    if is_binary(socket.assigns.self_id) do
+      Drafts.put(socket.assigns.self_id, Drafts.compose_key(), %{
+        "body" => socket.assigns.compose,
+        "recipients" => Enum.sort(socket.assigns.private_recipients)
+      })
+    end
+
+    socket
+  end
+
+  defp clear_compose(socket) do
+    if is_binary(socket.assigns.self_id) do
+      Drafts.clear(socket.assigns.self_id, Drafts.compose_key())
+    end
+
+    socket
   end
 
   defp publish_error(:offline), do: "Not connected yet. Try again in a moment."

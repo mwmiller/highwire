@@ -16,6 +16,7 @@ defmodule HighWireWeb.PostLive do
   require Logger
 
   alias HighWire.Avatar, as: Ident
+  alias HighWire.Drafts
   alias HighWire.Markdown
   alias HighWire.SSB.Relations
   alias HighWire.Timeline
@@ -61,8 +62,11 @@ defmodule HighWireWeb.PostLive do
   @impl true
   def handle_params(%{"key" => key}, _uri, socket) do
     case Base.url_decode64(key, padding: false) do
-      {:ok, raw} when is_binary(raw) -> {:noreply, load(socket, raw)}
-      :error -> {:noreply, push_navigate(socket, to: "/")}
+      {:ok, raw} when is_binary(raw) ->
+        {:noreply, socket |> load(raw) |> restore_reply(raw)}
+
+      :error ->
+        {:noreply, push_navigate(socket, to: "/")}
     end
   end
 
@@ -97,7 +101,9 @@ defmodule HighWireWeb.PostLive do
     socket =
       case result do
         {:ok, _key} ->
-          assign(socket, reply_body: "", reply_error: nil, reply_key: nil)
+          socket
+          |> assign(reply_body: "", reply_error: nil, reply_key: nil)
+          |> clear_reply()
 
         {:error, reason} ->
           assign(socket, reply_error: reply_error(reason))
@@ -268,7 +274,7 @@ defmodule HighWireWeb.PostLive do
 
   @impl true
   def handle_event("reply-draft", %{"body" => body}, socket) do
-    {:noreply, assign(socket, reply_body: body)}
+    {:noreply, socket |> assign(reply_body: body) |> save_reply()}
   end
 
   # Picking the message a reply answers: the pick is held as the branch
@@ -280,7 +286,7 @@ defmodule HighWireWeb.PostLive do
         {:noreply, socket}
 
       reply_in_thread?(socket.assigns.replies, key) ->
-        {:noreply, assign(socket, reply_key: key, mention_suggestions: [])}
+        {:noreply, socket |> assign(reply_key: key, mention_suggestions: []) |> save_reply()}
 
       true ->
         {:noreply, socket}
@@ -288,7 +294,7 @@ defmodule HighWireWeb.PostLive do
   end
 
   def handle_event("reply-root", _params, socket) do
-    {:noreply, assign(socket, reply_key: nil)}
+    {:noreply, socket |> assign(reply_key: nil) |> save_reply()}
   end
 
   def handle_event("reply", _params, socket) do
@@ -416,6 +422,53 @@ defmodule HighWireWeb.PostLive do
   defp mention_candidates(socket, q) do
     profiles = Map.get(socket.assigns, :profiles, %{})
     Mentions.candidates(q, Map.keys(profiles), &Ident.display_name(&1, profiles))
+  end
+
+  # The reply box comes back the way the reader left it, branch and all:
+  # a picked message is part of what they were writing.
+  defp restore_reply(socket, raw_key) do
+    if socket.assigns.reply_body == "" and is_binary(socket.assigns.self_id) do
+      case Drafts.get(socket.assigns.self_id, Drafts.reply_key(raw_key)) do
+        %{"body" => body} = draft when is_binary(body) ->
+          branch = Map.get(draft, "branch")
+
+          socket
+          |> assign(reply_body: body)
+          |> assign(
+            reply_key:
+              if(is_binary(branch) and reply_in_thread?(socket.assigns.replies, branch),
+                do: branch,
+                else: nil
+              )
+          )
+
+        _none ->
+          socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp save_reply(socket) do
+    with id when is_binary(id) <- socket.assigns.self_id,
+         raw when is_binary(raw) <- socket.assigns.raw_key do
+      Drafts.put(id, Drafts.reply_key(raw), %{
+        "body" => socket.assigns.reply_body,
+        "branch" => socket.assigns.reply_key
+      })
+    end
+
+    socket
+  end
+
+  defp clear_reply(socket) do
+    with id when is_binary(id) <- socket.assigns.self_id,
+         raw when is_binary(raw) <- socket.assigns.raw_key do
+      Drafts.clear(id, Drafts.reply_key(raw))
+    end
+
+    socket
   end
 
   defp reply_error(:offline), do: "Still connecting. Try again in a moment."

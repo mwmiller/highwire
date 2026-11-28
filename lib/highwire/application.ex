@@ -21,6 +21,7 @@ defmodule HighWire.Application do
           []
         end ++
         [HighWire.SSB.SecondWriter] ++
+        [HighWire.Drafts] ++
         [
           HighWire.Suggester,
           HighWire.SearchIndex,
