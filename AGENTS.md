@@ -45,3 +45,13 @@
 - **A tag is a promise about the tree.** Build from the tag, not from
   `main` at the time — the workflow checks out the tag's commit. If the
   tree moves after the tag, the release still ships what the tag named.
+
+## Product direction
+
+- **The dashboard stays in every build.** Phoenix LiveDashboard is part of
+  the app at `/dashboard`, with its request logger in the endpoint. Do not
+  gate it to `:dev`, drop it from a release, or propose either.
+
+- **There is no Following feed.** The timeline reads Public, Private,
+  Participating, Profile and Mentions. A feed of only the people you follow
+  is not one of them: do not add one, and do not propose one.
