@@ -17,6 +17,12 @@ defmodule HighWire.DraftsTest do
     previous = Application.get_env(:highwire, :drafts)
     Application.put_env(:highwire, :drafts, enabled: true)
 
+    # Each case starts from an empty store: a draft one case kept stays
+    # cached in the running store after its files are wiped, and would
+    # otherwise ride along in the file the next case inspects.
+    File.rm_rf(dir())
+    reboot()
+
     on_exit(fn ->
       if previous,
         do: Application.put_env(:highwire, :drafts, previous),
