@@ -110,6 +110,36 @@ defmodule HighWire.SSB.Sidecar do
   end
 
   @doc """
+  Start the engine again: stop the one this sidecar holds, free its
+  port, and boot a fresh one.
+
+  The sidecar already retries an engine that stops answering, so this
+  is the reader's way out of a boot that keeps failing — an engine left
+  in a bad state, a port something still holds, a store the last
+  attempt could not open — without quitting the app. Refused when there
+  is no engine this app may run.
+  """
+  @spec restart() :: :ok | {:error, term()}
+  def restart do
+    cond do
+      not enabled?() ->
+        {:error, :disabled}
+
+      not HighWire.spawn_engine?() ->
+        {:error, :engine_not_owned}
+
+      Process.whereis(__MODULE__) == nil ->
+        with {:ok, _pid} <- start_child(), do: :ok
+
+      true ->
+        with :ok <- stop_and_free(),
+             {:ok, _pid} <- start_child() do
+          :ok
+        end
+    end
+  end
+
+  @doc """
   Take the JS store's identity and history: free the store of anything
   that could still write it, arm the `.importing` marker, wipe the
   partial local state, copy the secret in, and — when the store has a

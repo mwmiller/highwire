@@ -29,6 +29,7 @@ defmodule HighWireWeb.TimelineLive do
   alias HighWire.Markdown
   alias HighWire.SearchIndex
   alias HighWire.SSB.Relations
+  alias HighWire.SSB.Sidecar
   alias HighWire.Timeline
   alias HighWireWeb.Components.Avatar
   alias HighWireWeb.Components.Heart
@@ -67,6 +68,11 @@ defmodule HighWireWeb.TimelineLive do
 
   # Reply snippets are memoized; 31 minutes matches the Markdown cache.
   @snippet_ttl_ms 1_860_000
+
+  # How long an engine that is not up yet reads as a normal start before
+  # the page says it is not answering. A cold boot takes a few seconds;
+  # past this the reader gets a way to act instead of a wait.
+  @engine_grace_ms 20_000
 
   # Backoff for a page the engine failed to return: 1s doubling up to 30s.
   # Long enough not to hammer a restarting engine, short enough that the
@@ -122,6 +128,9 @@ defmodule HighWireWeb.TimelineLive do
       |> assign(:search_q_kicked, "")
       |> assign(:search_state, :idle)
       |> assign(:index_status, SearchIndex.status())
+      |> assign(engine_since: nil, engine_stalled: false)
+      |> assign(engine_restarting: false, engine_note: nil)
+      |> engine_watch()
       |> maybe_load_page()
       |> merge_paged()
 
@@ -195,7 +204,40 @@ defmodule HighWireWeb.TimelineLive do
         assign(socket, :index_status, status)
       end
 
-    {:noreply, schedule_index_tick(socket)}
+    {:noreply, socket |> engine_watch() |> schedule_index_tick()}
+  end
+
+  # A boot that keeps failing is otherwise indistinguishable from one
+  # that is nearly done: both read as "Connecting…". The answer is
+  # reported once the sidecar has been trying for longer than a start
+  # plausibly takes, with the restart beside it.
+  def handle_info({:engine_restarted, result}, socket) do
+    Logger.info("timeline: engine restart asked for: #{inspect(result)}")
+
+    note =
+      case result do
+        :ok ->
+          nil
+
+        {:error, :disabled} ->
+          "The engine is turned off in this configuration."
+
+        {:error, :engine_not_owned} ->
+          "The engine belongs to another program; HighWire only connects to it."
+
+        {:error, _reason} ->
+          "The engine could not be restarted. Diagnostics names what the store reported."
+      end
+
+    {:noreply,
+     socket
+     |> assign(
+       engine_since: nil,
+       engine_stalled: false,
+       engine_restarting: false,
+       engine_note: note
+     )
+     |> engine_watch()}
   end
 
   # Cursor pages load off the render path: maybe_load_page/1 plants a
@@ -395,6 +437,18 @@ defmodule HighWireWeb.TimelineLive do
 
   def handle_event("mention-close", _params, socket) do
     {:noreply, assign(socket, :mention_suggestions, [])}
+  end
+
+  # The restart runs off the socket: stopping and freeing the engine waits
+  # out its shutdown, and the page keeps answering while it does.
+  def handle_event("restart-engine", _params, socket) do
+    if socket.assigns.engine_restarting do
+      {:noreply, socket}
+    else
+      view = self()
+      Task.start(fn -> send(view, {:engine_restarted, Sidecar.restart()}) end)
+      {:noreply, assign(socket, engine_restarting: true, engine_note: nil)}
+    end
   end
 
   def handle_event("publish", %{"body" => body} = params, socket) do
@@ -1198,6 +1252,17 @@ defmodule HighWireWeb.TimelineLive do
   defp in_scope?(:participating, row, _self_id), do: participating?(row)
   defp in_scope?(:mentions, row, _self_id), do: mention_match?(row)
 
+  defp engine_watch(socket) do
+    if Sidecar.status() in [:ready, :disabled] do
+      assign(socket, engine_since: nil, engine_stalled: false)
+    else
+      now = System.monotonic_time(:millisecond)
+      since = socket.assigns.engine_since || now
+
+      assign(socket, engine_since: since, engine_stalled: now - since >= @engine_grace_ms)
+    end
+  end
+
   defp publish_error(:offline), do: "Not connected yet. Try again in a moment."
 
   defp publish_error({:too_many_recipients, count, limit}),
@@ -1486,6 +1551,28 @@ defmodule HighWireWeb.TimelineLive do
           eighty characters a line the eye loses the start of the
           next one, and this feed was running to 160. --%>
           <div id="feed-column" phx-hook="ClampRows" class="mx-auto w-full max-w-2xl">
+            <div
+              :if={@engine_stalled}
+              id="engine-stalled"
+              role="status"
+              class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-edge bg-raised px-4 py-3 text-sm text-sub"
+            >
+              <p class="min-w-0 flex-1">
+                The engine is not answering. HighWire keeps trying to start it.
+              </p>
+              <button
+                type="button"
+                phx-click="restart-engine"
+                disabled={@engine_restarting}
+                class="rounded border border-edge px-2 py-1 text-xs text-paper transition hover:bg-panel disabled:opacity-50"
+              >
+                {if @engine_restarting, do: "Restarting…", else: "Restart engine"}
+              </button>
+              <.link navigate="/diagnostics" class="text-xs text-accent hover:underline">
+                Diagnostics
+              </.link>
+              <p :if={@engine_note} class="w-full text-xs text-dim">{@engine_note}</p>
+            </div>
             <form
               :if={@view in [:public, :private] and @q == ""}
               id="compose"

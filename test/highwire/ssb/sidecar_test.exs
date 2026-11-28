@@ -52,6 +52,15 @@ defmodule HighWire.SSB.SidecarTest do
     end
   end
 
+  # The page offers a restart, so the refusals matter as much as the
+  # start: a configuration that runs no engine, or one that belongs to
+  # another program, must answer without booting anything.
+  describe "restart/0" do
+    test "refuses when this configuration runs no engine" do
+      assert Sidecar.restart() == {:error, :disabled}
+    end
+  end
+
   defp spawn_sleeper do
     port = Port.open({:spawn_executable, "/bin/sleep"}, [:binary, {:args, ["30"]}])
     {:os_pid, pid} = :erlang.port_info(port, :os_pid)
