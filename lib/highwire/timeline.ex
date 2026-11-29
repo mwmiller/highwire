@@ -67,6 +67,7 @@ defmodule HighWire.Timeline do
 
   alias HighWire.SSB.{
     Client,
+    FeedAudit,
     Keys,
     MessageIndex,
     PrivateBox,
@@ -2126,6 +2127,7 @@ defmodule HighWire.Timeline do
       probes: [
         stream_probe,
         get_shape_probe(alive?, client, sample_key),
+        feed_integrity_probe(alive?, client, state.self_id),
         roots_count_probe(alive?, client, :publicFeed, %{}, false),
         roots_count_probe(alive?, client, :participatingFeed, %{}, false)
       ]
@@ -2153,6 +2155,35 @@ defmodule HighWire.Timeline do
 
   defp stream_count_probe(true, _client, nil, _per),
     do: {probe(:createHistoryStream, :warn, "no self id yet"), nil}
+
+  # The own feed, read as a sequence: a straight run is the proof that
+  # one writer has it. A repeat or a hole is a fork, which no later
+  # write undoes, so it belongs on a page a reader can look at before it
+  # matters — see HighWire.SSB.FeedAudit.
+  defp feed_integrity_probe(false, _client, _self_id),
+    do: probe(:own_feed_sequence, :warn, "no engine client")
+
+  defp feed_integrity_probe(true, _client, nil),
+    do: probe(:own_feed_sequence, :warn, "no self id yet")
+
+  defp feed_integrity_probe(true, client, self_id) do
+    case FeedAudit.check(client, self_id) do
+      {:ok, %{checked: n, last: last}} ->
+        probe(:own_feed_sequence, :ok, "#{n} messages unbroken to #{last}")
+
+      {:fork, %{kind: :duplicate, at: at, checked: n}} ->
+        probe(:own_feed_sequence, :fail, "sequence #{at} repeats in the last #{n} messages")
+
+      {:fork, %{kind: :gap, at: at, checked: n}} ->
+        probe(:own_feed_sequence, :fail, "sequence #{at} is missing from the last #{n} messages")
+
+      {:error, :no_messages} ->
+        probe(:own_feed_sequence, :warn, "no messages on own feed yet")
+
+      {:error, reason} ->
+        probe(:own_feed_sequence, :fail, error_note(reason))
+    end
+  end
 
   # get — the unbox path, asked of a real message sampled from the own
   # feed. The engine's error-map leak (%{"name" => "Error", …}) is the
