@@ -1697,6 +1697,30 @@ defmodule HighWireWeb.TimelineLiveTest do
     refute html =~ String.duplicate("Y", 130)
   end
 
+  test "a filtered query centres the snippet on its words", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    render_change(view, "search", %{"q" => "author:@alice needle"})
+    Process.sleep(50)
+
+    # The field names a feed, not text in the post: the window has to
+    # centre on the word that is actually there.
+    long =
+      String.duplicate("X", 500) <>
+        " needle appears deep in this body " <> String.duplicate("Y", 500)
+
+    send(
+      view.pid,
+      {:search_results, "author:@alice needle",
+       [%{key: "%field-hit.sha256", author: "@alice.ed25519", text: long, ts: 1_700_000_000_000}]}
+    )
+
+    html = render(view)
+
+    assert html =~ "needle appears deep in this body"
+    refute html =~ String.duplicate("X", 130)
+    refute html =~ String.duplicate("Y", 130)
+  end
+
   test "store snippets open and close on whole words", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
     render_change(view, "search", %{"q" => "needle"})

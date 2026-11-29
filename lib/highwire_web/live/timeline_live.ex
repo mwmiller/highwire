@@ -2800,7 +2800,7 @@ defmodule HighWireWeb.TimelineLive do
       t
     else
       at =
-        case query_offset(t, q) do
+        case snippet_offset(t, q) do
           nil -> 0
           byte -> String.length(binary_part(t, 0, byte))
         end
@@ -2869,6 +2869,15 @@ defmodule HighWireWeb.TimelineLive do
   # First match of q in text, as a byte offset (case-insensitive, and the
   # query is escaped — it is user input). nil when the post only matched
   # on its author, in which case the snippet opens the post instead.
+  # The query's fields name a feed or a channel rather than words in the
+  # post, so the window centres on the first query word the text carries.
+  defp snippet_offset(text, q) do
+    q
+    |> SearchQuery.parse()
+    |> Map.fetch!(:words)
+    |> Enum.find_value(&query_offset(text, &1))
+  end
+
   defp query_offset(text, q) do
     case Regex.run(~r/#{Regex.escape(q)}/iu, text, return: :index) do
       [{start, _len}] -> start
