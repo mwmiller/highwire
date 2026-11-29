@@ -1607,6 +1607,31 @@ defmodule HighWireWeb.TimelineLive do
                 class="h-9 w-full rounded-full border border-gray-300 bg-white px-3 text-sm shadow-sm transition focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder-gray-400"
               />
             </form>
+            <%!-- The syntax is here before a search comes up empty: a
+            reader who does not know the fields cannot guess them. --%>
+            <details id="search-filters" class="relative shrink-0">
+              <summary
+                aria-label="Search filters"
+                title="Search filters"
+                class="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-full border border-gray-300 bg-white text-sm text-gray-500 shadow-sm transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400 dark:hover:bg-gray-800"
+              >
+                ?
+              </summary>
+              <div class="absolute right-0 top-full z-20 mt-1 w-64 rounded border border-edge bg-panel p-3 text-xs text-dim shadow-lg">
+                <p class="font-medium text-paper">Narrow a search</p>
+                <ul class="mt-2 space-y-1">
+                  <li>
+                    <code class="font-mono text-dim">author:@name</code>
+                    or <code class="font-mono text-dim">from:name</code>
+                    — one person's posts
+                  </li>
+                  <li>
+                    <code class="font-mono text-dim">channel:#tag</code> — one channel
+                  </li>
+                  <li><code class="font-mono text-dim">/</code> focuses the box</li>
+                </ul>
+              </div>
+            </details>
             <span
               id="search-index-status"
               data-status={index_status_key(@index_status)}
@@ -1828,20 +1853,22 @@ defmodule HighWireWeb.TimelineLive do
             >
               Some results may be missing.
             </p>
-            <p :if={@empty_search?} role="status" class="px-4 pt-3 text-sm text-dim">
-              {search_empty_message(@index_status, @q)}
-            </p>
             <%!-- An empty result is where a query that needs narrowing is
             most likely to be, so the syntax is said here rather than
-            left to be guessed. --%>
-            <div
-              :if={@empty_search?}
-              id="search-syntax-hint"
-              class="px-4 pb-3 pt-1 text-xs text-faint"
-            >
-              Add <code class="font-mono text-dim">author:@name</code>
-              to search one person's posts, or <code class="font-mono text-dim">channel:#tag</code>
-              to search one channel.
+            left to be guessed. An index that cannot answer has nothing
+            to teach, and this is one status region so a screen reader
+            hears the syntax arrive with the message. --%>
+            <div :if={@empty_search?} role="status" class="px-4 pb-3 pt-3">
+              <p class="text-sm text-dim">{search_empty_message(@index_status, @q)}</p>
+              <p
+                :if={@index_status != :unavailable}
+                id="search-syntax-hint"
+                class="pt-1 text-xs text-faint"
+              >
+                Add <code class="font-mono text-dim">author:@name</code>
+                to search one person's posts, or <code class="font-mono text-dim">channel:#tag</code>
+                to search one channel.
+              </p>
             </div>
             <p
               :if={@status == :ok and @rows == [] and @view == :private and @q == ""}
@@ -1873,7 +1900,7 @@ defmodule HighWireWeb.TimelineLive do
                   role="status"
                   class="px-4 pb-1 pt-3 text-[11px] uppercase tracking-wider text-faint"
                 >
-                  {CountWords.phrase(length(@search_hits), "match", "matches")}
+                  {search_count(@search_hits)}
                 </p>
                 <article
                   :for={h <- @search_hits}
@@ -2591,16 +2618,45 @@ defmodule HighWireWeb.TimelineLive do
   defp index_status_title({:crawling, _}),
     do: "Search is still warming up, so results may be incomplete"
 
-  defp search_empty_message({:crawling, _}, q),
-    do: "Nothing matches “#{q}” yet. Search is still warming up."
+  defp search_empty_message(status, q) do
+    "Nothing matches #{search_label(q)}#{search_status_note(status)}"
+  end
 
-  defp search_empty_message(:connecting, q),
-    do: "Nothing matches “#{q}” yet. Still connecting."
+  defp search_status_note({:crawling, _}), do: " yet. Search is still warming up."
+  defp search_status_note(:connecting), do: " yet. Still connecting."
+  defp search_status_note(:reconnecting), do: " yet. Search is catching up."
+  defp search_status_note(_status), do: "."
 
-  defp search_empty_message(:reconnecting, q),
-    do: "Nothing matches “#{q}” yet. Search is catching up."
+  # What the query asked for in the reader's own terms: the quoted part
+  # is the words, never the field syntax they typed at it.
+  defp search_label(q) do
+    query = SearchQuery.parse(q)
+    words = Enum.join(query.words, " ")
 
-  defp search_empty_message(_status, q), do: "Nothing matches “#{q}”."
+    case {words, query.author, query.channel} do
+      {"", nil, channel} when is_binary(channel) -> "any post in ##{channel}"
+      {"", [author], _} -> "any post by @#{author}"
+      {words, [author], _} -> "“#{words}” by @#{author}"
+      {words, nil, channel} when is_binary(channel) -> "“#{words}” in ##{channel}"
+      {words, nil, nil} -> "“#{words}”"
+      _ -> "that search"
+    end
+  end
+
+  # A full result list is the newest the index kept, not everything
+  # there is, and the count should not pretend otherwise.
+  defp search_count(hits) do
+    count = length(hits)
+    max = SearchIndex.max_hits()
+
+    if count >= max do
+      # The cap is the number the reader can act on, so it is said as a
+      # figure rather than rounded into words.
+      "Newest #{max} matches"
+    else
+      CountWords.phrase(count, "match", "matches")
+    end
+  end
 
   # -- message helpers ---------------------------------------------------
 

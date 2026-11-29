@@ -1335,8 +1335,54 @@ defmodule HighWireWeb.TimelineLiveTest do
 
     assert html =~ "Nothing matches"
     assert html =~ ~s(id="search-syntax-hint")
+    assert html =~ "to search one person"
+  end
+
+  test "the search box offers its filters before a search comes up empty", %{conn: conn} do
+    {:ok, _view, html} = live(conn, "/")
+
+    assert html =~ ~s(id="search-filters")
+    assert html =~ "Narrow a search"
     assert html =~ "author:@name"
     assert html =~ "channel:#tag"
+  end
+
+  test "an empty result names what the query asked for", %{conn: conn} do
+    now = System.system_time(:millisecond)
+
+    post =
+      ssb_msg("%label-root.sha256", "@alice.ed25519", now, %{
+        "type" => "post",
+        "text" => "a garden note"
+      })
+
+    {:ok, view, _html} = live(conn, "/")
+    notify(view, feed_payload([post]))
+
+    render_change(view, "search", %{"q" => "author:@nobody"})
+    html = wait_for_search_answer(view)
+
+    assert html =~ "Nothing matches any post by @nobody"
+    refute html =~ "Nothing matches “author:@nobody”"
+  end
+
+  test "a full result list says it is the newest matches", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    _html = render_change(view, "search", %{"q" => "needle"})
+    _html = wait_for_search_answer(view)
+
+    hits =
+      for i <- 1..HighWire.SearchIndex.max_hits() do
+        %{
+          key: "%hit-#{i}.sha256",
+          author: "@alice.ed25519",
+          text: "needle #{i}",
+          ts: 1_700_000_000_000 + i
+        }
+      end
+
+    send(view.pid, {:search_results, "needle", hits})
+    assert render(view) =~ "Newest 200 matches"
   end
 
   test "search reaches a nested reply through its thread's row", %{conn: conn} do

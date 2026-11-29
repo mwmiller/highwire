@@ -86,6 +86,9 @@ defmodule HighWire.SearchIndex do
     _ -> :connecting
   end
 
+  @doc "The most hits one query keeps; a result list that reaches it says so."
+  def max_hits, do: @max_hits
+
   @doc """
   Search whole-store index for q (async). Sends
   `{:search_results, q, hits}` to owner.
