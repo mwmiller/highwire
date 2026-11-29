@@ -69,9 +69,56 @@ defmodule HighWire.SearchIndexTest do
     assert hit.ts == 1_500_000_000_000
   end
 
+  test "author: narrows a search to one feed", %{key: key} do
+    tag = "narrowed by author #{System.unique_integer([:positive])}"
+    other = key <> "-author"
+    on_exit(fn -> :dets.delete(:highwire_search, other) end)
+
+    SearchIndex.ingest([
+      %{"key" => key, "author" => "@alice.example", "text" => tag, "ts" => 1_700_000_000_001},
+      %{"key" => other, "author" => "@bob.example", "text" => tag, "ts" => 1_700_000_000_002}
+    ])
+
+    :sys.get_state(SearchIndex)
+
+    SearchIndex.search("author:@alice #{tag}", self())
+    assert_receive {:search_results, _, hits}, 2_000
+    assert Enum.map(hits, & &1.key) == [key]
+  end
+
+  test "channel: narrows a search to one channel", %{key: key} do
+    tag = "narrowed by channel #{System.unique_integer([:positive])}"
+    other = key <> "-channel"
+    on_exit(fn -> :dets.delete(:highwire_search, other) end)
+
+    SearchIndex.ingest([
+      post(key, "@alice.example", tag, "/dogs", 1_700_000_000_003),
+      post(other, "@bob.example", tag, "/cats", 1_700_000_000_004)
+    ])
+
+    :sys.get_state(SearchIndex)
+
+    # The channel a reader types may wear its `#`, as it does in a post.
+    SearchIndex.search("channel:#dogs #{tag}", self())
+    assert_receive {:search_results, _, hits}, 2_000
+    assert Enum.map(hits, & &1.key) == [key]
+  end
+
   test "status reports the index state the header chip consumes" do
     # The engine is disabled under test, so the index never dials.
     assert SearchIndex.status() == :disabled
+  end
+
+  defp post(key, author, text, channel, timestamp) do
+    %{
+      "key" => key,
+      "timestamp" => timestamp,
+      "value" => %{
+        "author" => author,
+        "timestamp" => timestamp,
+        "content" => %{"text" => text, "channel" => channel}
+      }
+    }
   end
 
   describe "matching" do

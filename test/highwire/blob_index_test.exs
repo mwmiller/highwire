@@ -42,7 +42,7 @@ defmodule HighWire.BlobIndexTest do
 
     :dets.insert(
       :highwire_search,
-      {key, "@alice.example", "A picture in the field #{ref}", 1_700_000_000_000}
+      {key, "@alice.example", "A picture in the field #{ref}", 1_700_000_000_000, nil}
     )
 
     on_exit(fn -> :dets.delete(:highwire_search, key) end)

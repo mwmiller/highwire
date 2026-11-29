@@ -121,12 +121,15 @@ defmodule HighWire.SearchIndex do
   # no matches rather than crashing the task, which would leave the
   # LiveView waiting on results forever.
   defp query(ql) do
-    # Escaped, so the query is a literal and never a pattern; `:unicode`,
-    # because a plain `:caseless` folds ASCII only. The query goes in raw
-    # — downcasing it first would lose `İstanbul`.
-    re = Regex.compile!(Regex.escape(ql), "iu")
+    %{text: text, author: author, channel: channel} = parse(ql)
 
-    :dets.foldl(&collect(&1, &2, re), :gb_sets.empty(), @table)
+    # Escaped, so the words are a literal and never a pattern; `:unicode`,
+    # because a plain `:caseless` folds ASCII only. The words go in raw —
+    # downcasing them first would lose `İstanbul`.
+    re = if text == "", do: nil, else: Regex.compile!(Regex.escape(text), "iu")
+    want = %{re: re, author: author, channel: channel}
+
+    :dets.foldl(&collect(&1, &2, want), :gb_sets.empty(), @table)
     |> :gb_sets.to_list()
     |> Enum.reverse()
     |> Enum.map(fn {ts, key, author, text} ->
@@ -142,14 +145,13 @@ defmodule HighWire.SearchIndex do
       []
   end
 
-  # The table holds one record layout: the original text and author, and
-  # nothing else to match against. Both are what `put_item/6` accepted as
-  # valid UTF-8, so `:re` cannot raise on either.
-  defp collect({key, author, text, ts}, acc, re) do
-    t = if is_binary(text), do: text, else: ""
-    a = if is_binary(author), do: author, else: ""
-
-    if Regex.match?(re, t) or Regex.match?(re, a) do
+  # The table holds one record layout: the original text and author, the
+  # channel the post was filed under, and nothing else to match against.
+  # Text and author are what `put_item/7` accepted as valid UTF-8, so
+  # `:re` cannot raise on either.
+  defp collect({key, author, text, ts, channel}, acc, want)
+       when is_binary(key) and is_integer(ts) do
+    if wanted?(want, author, text, channel) do
       cap_hits(:gb_sets.add_element({ts, key, author, text}, acc))
     else
       acc
@@ -158,7 +160,70 @@ defmodule HighWire.SearchIndex do
 
   # Anything else is not a row this index can match; skipping it beats
   # taking the query task down.
-  defp collect(_record, acc, _re), do: acc
+  defp collect(_record, acc, _want), do: acc
+
+  # Words, whose post it is, and where it was posted: a row answers all
+  # three, and the two that were not asked for answer to anything.
+  defp wanted?(%{re: re, author: author, channel: channel}, a, t, c) do
+    author_ok?(author, a) and channel_ok?(channel, c) and text_ok?(re, t, a)
+  end
+
+  defp author_ok?(nil, _author), do: true
+
+  defp author_ok?(want, author) when is_binary(author),
+    do: String.contains?(String.downcase(author), want)
+
+  defp author_ok?(_want, _author), do: false
+
+  defp channel_ok?(nil, _channel), do: true
+  defp channel_ok?(want, channel) when is_binary(channel), do: channel_name(channel) == want
+  defp channel_ok?(_want, _channel), do: false
+
+  defp text_ok?(nil, _text, _author), do: true
+
+  defp text_ok?(re, text, author) do
+    Regex.match?(re, text || "") or (is_binary(author) and Regex.match?(re, author))
+  end
+
+  # A query is words, optionally narrowed: `author:` (or `from:`) for
+  # whose post it is, `channel:` for where it was posted. Whatever is
+  # left is the text to match. The leading `@`, `#` or `/` a reader might
+  # type is not part of the name, and names compare without case.
+  defp parse(ql) do
+    {author, channel, words} =
+      ql
+      |> String.split(~r/\s+/, trim: true)
+      |> Enum.reduce({nil, nil, []}, &word/2)
+
+    %{text: words |> Enum.reverse() |> Enum.join(" "), author: author, channel: channel}
+  end
+
+  defp word(text, acc) do
+    case String.split(text, ":", parts: 2) do
+      [field, value] when value != "" -> field(String.downcase(field), value, text, acc)
+      _ -> keep(text, acc)
+    end
+  end
+
+  defp field(name, value, _text, {_author, channel, words}) when name in ["author", "from"],
+    do: {author_name(value), channel, words}
+
+  defp field("channel", value, _text, {author, _channel, words}),
+    do: {author, channel_name(value), words}
+
+  # Anything else is a word of the query, colon and all.
+  defp field(_name, _value, text, acc), do: keep(text, acc)
+
+  defp keep(text, {author, channel, words}), do: {author, channel, [text | words]}
+
+  defp author_name(value), do: value |> String.trim_leading("@") |> String.downcase()
+
+  defp channel_name(value) do
+    value
+    |> String.trim_leading("#")
+    |> String.trim_leading("/")
+    |> String.downcase()
+  end
 
   # The fold visits the table in key order, so nothing bounds it: keep
   # only the newest @max_hits. The tuple sorts by ts first (then the
@@ -197,7 +262,7 @@ defmodule HighWire.SearchIndex do
   def fold_posts(acc, fun) when is_function(fun, 2) do
     :dets.foldl(
       fn
-        {key, _author, _text, ts} = row, acc when is_binary(key) and is_integer(ts) ->
+        {key, _author, _text, ts, _channel} = row, acc when is_binary(key) and is_integer(ts) ->
           fun.(row, acc)
 
         _meta, acc ->
@@ -215,6 +280,24 @@ defmodule HighWire.SearchIndex do
   @doc "Ingest a list of post maps (for tests/live tail)."
   def ingest(items) when is_list(items) do
     GenServer.cast(__MODULE__, {:ingest, items})
+  end
+
+  # The record gained a channel. Rows written without one can never
+  # answer a channel query and there is no way to backfill them short of
+  # re-reading the store, so an older table is dropped and crawled again:
+  # the index is derived, and the store is the source.
+  @schema 2
+
+  defp migrate_layout do
+    case :dets.lookup(@table, :schema) do
+      [{:schema, @schema}] ->
+        :ok
+
+      _ ->
+        :dets.delete_all_objects(@table)
+        :dets.insert(@table, {:schema, @schema})
+        :ok
+    end
   end
 
   defp dets_path do
@@ -302,6 +385,7 @@ defmodule HighWire.SearchIndex do
 
     case open_dets(path) do
       :ok ->
+        migrate_layout()
         put_status(if enabled?, do: :connecting, else: :disabled)
         {:ok, %{base | cursor: read_cursor()}, {:continue, :maybe_connect}}
 
@@ -376,12 +460,12 @@ defmodule HighWire.SearchIndex do
     %{state | client: nil, ref: nil, phase: :idle}
   end
 
-  defp put_item(state, key, author, text, shown_ts, received_ts) do
+  defp put_item(state, key, author, text, channel, shown_ts, received_ts) do
     ts_int = if is_number(received_ts), do: trunc(received_ts), else: 0
     cursor = if ts_int > state.cursor, do: ts_int, else: state.cursor
     shown = if is_number(shown_ts), do: trunc(shown_ts), else: ts_int
 
-    :dets.insert(@table, {key, indexable(author), indexable(text), shown})
+    :dets.insert(@table, {key, indexable(author), indexable(text), shown, indexable(channel)})
     state = %{state | cursor: cursor, indexed: state.indexed + 1}
     maybe_write_cursor(state)
     state
@@ -435,10 +519,11 @@ defmodule HighWire.SearchIndex do
         %{"key" => k, "value" => v, "timestamp" => ts}, st ->
           author = field(v, ["author"])
           text = field(v, ["content", "text"])
-          put_item(st, k, author, text, authored_ts(v) || ts, ts)
+          channel = field(v, ["content", "channel"])
+          put_item(st, k, author, text, channel, authored_ts(v) || ts, ts)
 
         %{"key" => k, "author" => a, "text" => t, "ts" => ts}, st ->
-          put_item(st, k, a, t, ts, ts)
+          put_item(st, k, a, t, nil, ts, ts)
 
         _, st ->
           st
@@ -466,7 +551,8 @@ defmodule HighWire.SearchIndex do
         %{"key" => k, "value" => v, "timestamp" => ts} ->
           author = field(v, ["author"])
           text = field(v, ["content", "text"])
-          put_item(state, k, author, text, authored_ts(v) || ts, ts)
+          channel = field(v, ["content", "channel"])
+          put_item(state, k, author, text, channel, authored_ts(v) || ts, ts)
 
         # A live stream parks a {sync: true} sentinel between its
         # backlog snapshot and the tail; it carries no message.

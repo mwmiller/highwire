@@ -211,7 +211,7 @@ defmodule HighWire.BlobIndex do
   # the post's words ride along, because a digest alone says nothing about
   # what the blob is or where it came from.
   defp parent_map do
-    SearchIndex.fold_posts(%{}, fn {key, author, text, ts}, acc ->
+    SearchIndex.fold_posts(%{}, fn {key, author, text, ts, _channel}, acc ->
       case text do
         body when is_binary(body) ->
           entry = {key, author, excerpt(body), ts}
