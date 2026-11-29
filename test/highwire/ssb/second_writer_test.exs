@@ -51,6 +51,23 @@ defmodule HighWire.SSB.SecondWriterTest do
     assert SecondWriter.check() == :ok
   end
 
+  test "a store that grew while the app was closed refuses on the next launch", %{js: js} do
+    log = shared_store!(js)
+    reboot()
+    assert SecondWriter.check() == :ok
+
+    # The app closes, the other client writes, the app opens again.
+    reboot()
+    File.write!(log, "written while highwire was shut\n", [:append])
+
+    assert SecondWriter.check() == {:error, {:second_writer, log}}
+
+    # The refusal is recorded too, so the next launch is not refused for
+    # an append it has already answered.
+    reboot()
+    assert SecondWriter.check() == :ok
+  end
+
   test "a store belonging to another key writes nothing this app signs", %{js: js} do
     _ours = mint_secret!(Import.repo())
     _theirs = mint_secret!(js)
