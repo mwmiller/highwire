@@ -5103,13 +5103,19 @@ defmodule HighWire.Timeline do
   # The reply total as the interface says it: how busy the thread reads,
   # not a number to check. Past a handful the exact figure stops being
   # the point, so a big thread is counted the way people count — see
-  # CountWords. The verb carries the count as a thing the post has, so
-  # the label reads as a sentence about it rather than a bare noun
-  # phrase. The row and the post viewer share the phrasing so one thread
-  # cannot describe itself two ways.
+  # CountWords. The row and the post viewer share the phrasing so one
+  # thread cannot describe itself two ways.
+  #
+  # The phrase has to stand on its own wherever it lands: beside the
+  # hearts under a post, and as a caption in the thread rail, where no
+  # sentence surrounds it for a verb to belong to. So it stays a count,
+  # and a single reply reads "one reply" — "a reply" is a fragment where
+  # the reader is looking for a figure.
   @doc false
+  def reply_summary(1), do: "one reply"
+
   def reply_summary(count) when is_integer(count),
-    do: "has " <> CountWords.phrase(count, "reply", "replies")
+    do: CountWords.phrase(count, "reply", "replies")
 
   # Per-thread reply totals, folded onto the thread each reply really
   # belongs to: a plain reply names it in root, a patchwork fork names its

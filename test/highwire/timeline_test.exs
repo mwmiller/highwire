@@ -2592,27 +2592,27 @@ defmodule HighWire.TimelineTest do
 
       assert row.replies == Timeline.reply_count(post.replies)
       assert row.replies == 2
-      assert Timeline.reply_summary(row.replies) == "has a few replies"
+      assert Timeline.reply_summary(row.replies) == "a few replies"
     end
 
     test "a big thread is counted the way people count" do
-      assert Timeline.reply_summary(0) == "has no replies"
-      assert Timeline.reply_summary(1) == "has a reply"
-      assert Timeline.reply_summary(3) == "has a few replies"
-      assert Timeline.reply_summary(9) == "has several replies"
-      assert Timeline.reply_summary(12) == "has a dozen replies"
-      assert Timeline.reply_summary(20) == "has a score of replies"
+      assert Timeline.reply_summary(0) == "no replies"
+      assert Timeline.reply_summary(1) == "one reply"
+      assert Timeline.reply_summary(3) == "a few replies"
+      assert Timeline.reply_summary(9) == "several replies"
+      assert Timeline.reply_summary(12) == "a dozen replies"
+      assert Timeline.reply_summary(20) == "a score of replies"
 
       for count <- [99, 100, 101] do
-        assert Timeline.reply_summary(count) == "has dozens of replies"
+        assert Timeline.reply_summary(count) == "dozens of replies"
       end
 
-      assert Timeline.reply_summary(250) == "has hundreds of replies"
-      assert Timeline.reply_summary(4_000) == "has thousands of replies"
-      assert Timeline.reply_summary(40_000) == "has tens of thousands of replies"
-      assert Timeline.reply_summary(400_000) == "has hundreds of thousands of replies"
-      assert Timeline.reply_summary(4_000_000) == "has millions of replies"
-      assert Timeline.reply_summary(4_000_000_000) == "has billions of replies"
+      assert Timeline.reply_summary(250) == "hundreds of replies"
+      assert Timeline.reply_summary(4_000) == "thousands of replies"
+      assert Timeline.reply_summary(40_000) == "tens of thousands of replies"
+      assert Timeline.reply_summary(400_000) == "hundreds of thousands of replies"
+      assert Timeline.reply_summary(4_000_000) == "millions of replies"
+      assert Timeline.reply_summary(4_000_000_000) == "billions of replies"
     end
 
     test "each reply carries its hop count from the root" do
