@@ -108,11 +108,14 @@ channel:music
 ```
 
 `author:` and `from:` are the same field. Its value matches anywhere in
-a feed id, so a short name is enough; a leading `@` or `~` is optional,
-and case is ignored. `channel:` compares the whole channel name rather
-than part of it; a leading `#` or `/` is optional, and case is ignored.
-Giving either field more than once uses the last value. Whatever is
-left in the query matches post text and the author's feed id.
+a feed id or the person's display name, so a short name is enough; a
+leading `@` or `~` is optional, and case is ignored. `channel:` compares
+the whole channel name rather than part of it; a leading `#` or `/` is
+optional, and case is ignored. Giving either field more than once uses
+the last value.
+
+Every word left in the query must appear in the post text or the
+author's feed id, so `garden tour` finds only the posts carrying both.
 
 A field the search does not know falls back to plain words instead of
 refusing: `topic:#music` searches for that literal text, as does a field
