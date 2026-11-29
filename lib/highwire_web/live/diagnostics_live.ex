@@ -18,7 +18,7 @@ defmodule HighWireWeb.DiagnosticsLive do
 
   use HighWireWeb, :live_view
 
-  alias HighWire.Timeline
+  alias HighWire.{Storage, Timeline}
   alias HighWireWeb.Components.{Nav, Shell}
 
   # Re-probe while the tab is active; short enough to feel live, long
@@ -31,11 +31,15 @@ defmodule HighWireWeb.DiagnosticsLive do
       Process.send_after(self(), :reprobe, @reprobe_ms)
     end
 
+    storage = Storage.summary()
+
     {:ok,
      socket
      |> assign_new(:gossip, fn -> %{connected: 0, pulse: 0} end)
      |> assign(:page_title, "Diagnostics")
      |> assign(:report, Timeline.diagnose())
+     |> assign(:storage, storage.areas)
+     |> assign(:storage_total, Storage.format(storage.total))
      |> assign(:reprobe_s, div(@reprobe_ms, 1000))
      |> assign(:version, HighWire.version())}
   end
@@ -63,6 +67,7 @@ defmodule HighWireWeb.DiagnosticsLive do
         <Nav.rail_label>On this page</Nav.rail_label>
         <Nav.rail_link href="#engine">Engine views</Nav.rail_link>
         <Nav.rail_link href="#window">Local window</Nav.rail_link>
+        <Nav.rail_link href="#storage">Storage</Nav.rail_link>
       </:rail>
 
       <section class="flex-1 overflow-y-auto">
@@ -107,6 +112,22 @@ defmodule HighWireWeb.DiagnosticsLive do
           <p :if={is_nil(@report.window)} class="mt-3 text-sm text-dim">
             Timeline is not running.
           </p>
+
+          <h2
+            id="storage"
+            class="mt-8 border-b border-edge pb-2 text-sm font-semibold uppercase tracking-wide text-sub"
+          >
+            Storage
+          </h2>
+
+          <p class="mt-3 text-sm text-dim">{@storage_total} on disk.</p>
+
+          <ul class="mt-3 space-y-1 text-sm">
+            <li :for={area <- @storage} class="flex items-baseline justify-between gap-3">
+              <span class="min-w-0 truncate text-paper">{area.label}</span>
+              <span class="shrink-0 text-dim">{Storage.format(area.bytes)} · {area.files} files</span>
+            </li>
+          </ul>
 
           <p class="mt-10 text-xs text-dim">HighWire {@version} · diagnostics</p>
         </div>
