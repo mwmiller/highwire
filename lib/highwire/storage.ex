@@ -18,18 +18,28 @@ defmodule HighWire.Storage do
   @fresh_ms 5 * 60 * 1000
 
   @doc """
-  `%{total: bytes, areas: [%{label: label, path: path, bytes: n, files: n}]}`.
+  `%{total: bytes, areas: [%{label: label, path: path, bytes: n, files: n}],
+  measured_at: monotonic_ms}`.
+
+  Cached for a few minutes, so this is a cheap read most of the time;
+  `measured_at` says how old the answer is.
   """
   def summary do
-    case :persistent_term.get({__MODULE__, :summary}, nil) do
-      {at, summary} ->
-        if System.monotonic_time(:millisecond) - at < @fresh_ms, do: summary, else: measure()
+    now = System.monotonic_time(:millisecond)
 
-      _ ->
-        measure()
+    case :persistent_term.get({__MODULE__, :summary}, nil) do
+      {at, summary} when now - at < @fresh_ms -> summary
+      _ -> measure(now)
     end
-  rescue
-    _ -> measure()
+  end
+
+  @doc "How long ago a measurement was taken, as a reader reads it."
+  def age(measured_at) do
+    case System.monotonic_time(:millisecond) - measured_at do
+      ms when ms < 60_000 -> "just now"
+      ms when ms < 3_600_000 -> "#{plural(div(ms, 60_000), "minute")} ago"
+      ms -> "#{plural(div(ms, 3_600_000), "hour")} ago"
+    end
   end
 
   @doc "A byte count as a reader reads it."
@@ -41,7 +51,7 @@ defmodule HighWire.Storage do
 
   def format(bytes), do: "#{Float.round(bytes / (1024 * 1024 * 1024), 1)} GB"
 
-  defp measure do
+  defp measure(now) do
     home = HighWire.home_dir()
 
     areas =
@@ -57,10 +67,18 @@ defmodule HighWire.Storage do
         %{label: label, path: path, bytes: bytes, files: files}
       end)
 
-    summary = %{areas: areas, total: Enum.reduce(areas, 0, &(&1.bytes + &2))}
-    :persistent_term.put({__MODULE__, :summary}, {System.monotonic_time(:millisecond), summary})
+    summary = %{
+      areas: areas,
+      total: Enum.reduce(areas, 0, &(&1.bytes + &2)),
+      measured_at: now
+    }
+
+    :persistent_term.put({__MODULE__, :summary}, {now, summary})
     summary
   end
+
+  defp plural(1, word), do: "1 #{word}"
+  defp plural(n, word), do: "#{n} #{word}s"
 
   defp walk(path) do
     case File.ls(path) do

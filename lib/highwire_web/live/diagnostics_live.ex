@@ -14,8 +14,9 @@ defmodule HighWireWeb.DiagnosticsLive do
   the active tab) through `HighWire.Timeline.diagnose/0`, which reuses the
   authenticated engine client, so the numbers reflect the live engine and
   not a cached guess. The disk summary walks the whole engine home, so it
-  is measured in a background task and the section fills in when the walk
-  finishes. Reaches here from Settings → Information.
+  is measured in a background task and re-read on the same timer; the
+  section says how old its number is rather than pretending to be live.
+  Reaches here from Settings → Information.
   """
 
   use HighWireWeb, :live_view
@@ -49,7 +50,10 @@ defmodule HighWireWeb.DiagnosticsLive do
       Process.send_after(self(), :reprobe, @reprobe_ms)
     end
 
-    {:noreply, assign(socket, :report, Timeline.diagnose())}
+    {:noreply,
+     socket
+     |> assign(:report, Timeline.diagnose())
+     |> remeasure_storage()}
   end
 
   # Nothing sends here but the reprobe timer — but a live view that
@@ -57,6 +61,15 @@ defmodule HighWireWeb.DiagnosticsLive do
   # diagnostics page must not be the thing that falls over.
   @impl true
   def handle_info(_msg, socket), do: {:noreply, socket}
+
+  # `Storage.summary/0` answers from its own few-minute cache, so this is a
+  # cheap read most of the time. A walk over a large store takes a while,
+  # so keep one in flight and leave the previous numbers on screen.
+  defp remeasure_storage(%{assigns: %{storage: %{loading: []}}} = socket) do
+    assign_async(socket, :storage, fn -> {:ok, %{storage: Storage.summary()}} end)
+  end
+
+  defp remeasure_storage(socket), do: socket
 
   @impl true
   def render(assigns) do
@@ -119,17 +132,15 @@ defmodule HighWireWeb.DiagnosticsLive do
             Storage
           </h2>
 
-          <p :if={@storage.loading != []} class="mt-3 text-sm text-dim">Measuring the disk…</p>
-
-          <p :if={@storage.failed} class="mt-3 text-sm text-dim">
-            Could not measure this install.
+          <p :if={is_nil(@storage.result)} class="mt-3 text-sm text-dim">
+            {if @storage.failed, do: "Could not measure this install.", else: "Measuring the disk…"}
           </p>
 
-          <p :if={@storage.ok?} class="mt-3 text-sm text-dim">
-            {Storage.format(@storage.result.total)} on disk.
+          <p :if={@storage.result} class="mt-3 text-sm text-dim">
+            {storage_line(@storage.result)}
           </p>
 
-          <ul :if={@storage.ok?} class="mt-3 space-y-1 text-sm">
+          <ul :if={@storage.result} class="mt-3 space-y-1 text-sm">
             <li :for={area <- @storage.result.areas} class="flex items-baseline justify-between gap-3">
               <span class="min-w-0 truncate text-paper">{area.label}</span>
               <span class="shrink-0 text-dim">{Storage.format(area.bytes)} · {area.files} files</span>
@@ -141,6 +152,10 @@ defmodule HighWireWeb.DiagnosticsLive do
       </section>
     </Shell.app>
     """
+  end
+
+  defp storage_line(summary) do
+    "#{Storage.format(summary.total)} on disk · measured #{Storage.age(summary.measured_at)}."
   end
 
   defp level_class(:ok), do: "shrink-0 text-ok"

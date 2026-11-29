@@ -27,7 +27,9 @@ defmodule HighWireWeb.DiagnosticsLiveTest do
       assert html =~ "Measuring the disk"
       refute html =~ "on disk."
 
-      assert render_async(view) =~ "on disk."
+      html = render_async(view)
+      assert html =~ "on disk · measured "
+      assert html =~ "Engine home"
     end
 
     test "a down sidecar reports its state", %{conn: conn} do
