@@ -1289,6 +1289,30 @@ defmodule HighWireWeb.TimelineLiveTest do
     assert count(html, "needle in the open") == 1
   end
 
+  test "a query asked before comes back without asking the index again", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+
+    _html = render_change(view, "search", %{"q" => "needle"})
+
+    send(
+      view.pid,
+      {:search_results, "needle",
+       [%{key: "%cached-hit.sha256", author: "@alice.ed25519", text: "a cached match", ts: 1}]}
+    )
+
+    assert render(view) =~ "a cached match"
+
+    _html = render_change(view, "search", %{"q" => ""})
+    refute render(view) =~ "a cached match"
+
+    # Back to a query this view already answered: the hits return at
+    # once, with no "Searching…" and no second fold over the index.
+    html = render_change(view, "search", %{"q" => "needle"})
+
+    assert html =~ "a cached match"
+    refute html =~ "Searching…"
+  end
+
   test "an empty search shows how to narrow by author and channel", %{conn: conn} do
     now = System.system_time(:millisecond)
 

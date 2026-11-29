@@ -129,6 +129,8 @@ defmodule HighWireWeb.TimelineLive do
       |> assign(:search_hits, [])
       |> assign(:search_q_kicked, "")
       |> assign(:search_state, :idle)
+      |> assign(:search_cache, %{})
+      |> assign(:search_cache_order, [])
       |> assign(:index_status, SearchIndex.status())
       |> assign(:draft_loaded, false)
       |> restore_compose()
@@ -321,9 +323,11 @@ defmodule HighWireWeb.TimelineLive do
   @impl true
   def handle_info({:search_results, q, hits}, socket) do
     qd = socket.assigns.q
+    hits = hits || []
+    socket = cache_hits(socket, String.downcase(q), hits)
 
     if q != "" and String.downcase(q) == qd do
-      {:noreply, assign(socket, search_hits: hits || [], search_state: :idle)}
+      {:noreply, assign(socket, search_hits: hits, search_state: :idle)}
     else
       if qd != "" and qd != socket.assigns.search_q_kicked do
         # What is on screen moved on while this answer was in flight, so
@@ -617,6 +621,16 @@ defmodule HighWireWeb.TimelineLive do
       qd == "" ->
         assign(socket, search_hits: [], search_q_kicked: "", search_state: :idle)
 
+      Map.has_key?(socket.assigns.search_cache, qd) ->
+        # This query was asked before and the store has not spoken since:
+        # the answer it gave is the one to show, without a second fold
+        # over the whole index.
+        assign(socket,
+          search_hits: Map.fetch!(socket.assigns.search_cache, qd),
+          search_q_kicked: qd,
+          search_state: :idle
+        )
+
       socket.assigns.search_state == :pending or qd == socket.assigns.search_q_kicked ->
         # One query at a time: while an answer is out it holds the kick,
         # and what was typed over it in the meantime is asked for when it
@@ -627,6 +641,22 @@ defmodule HighWireWeb.TimelineLive do
       true ->
         kick_search(socket, qtrim, qd)
     end
+  end
+
+  # One answer per query, kept for the queries a reader is likely to walk
+  # back through — backspacing, or returning to a query a tab switch
+  # cleared. The store moves underneath, so the cache does not outlive a
+  # page load; it only spares the fold for a query already answered.
+  @search_cache_size 8
+
+  defp cache_hits(socket, qd, hits) do
+    order = [qd | Enum.reject(socket.assigns.search_cache_order, &(&1 == qd))]
+    {order, dropped} = Enum.split(order, @search_cache_size)
+
+    assign(socket,
+      search_cache: socket.assigns.search_cache |> Map.drop(dropped) |> Map.put(qd, hits),
+      search_cache_order: order
+    )
   end
 
   defp normalize_query(q), do: q |> to_string() |> String.trim() |> String.downcase()
