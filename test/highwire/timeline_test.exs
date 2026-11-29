@@ -1830,6 +1830,136 @@ defmodule HighWire.TimelineTest do
     end
   end
 
+  # A reply can reach the window without the post it answers: the per-feed
+  # streams carry recent history only. The row then says the post is not
+  # shown and the tab draws the reply beside the loaded thread. The fold
+  # fetches the missing chain in, so the reply seats under the post it
+  # answers and appears exactly once.
+  describe "a reply whose post aged out of the window" do
+    defmodule BodyClient do
+      @moduledoc false
+      use GenServer
+
+      def start_link(bodies), do: GenServer.start_link(__MODULE__, bodies)
+
+      def calls(client), do: GenServer.call(client, :calls)
+
+      @impl true
+      def init(bodies), do: {:ok, {bodies, []}}
+
+      @impl true
+      def handle_call({:call, ["get"], [%{"id" => key}]}, _from, {bodies, calls}) do
+        reply =
+          case Map.fetch(bodies, key) do
+            {:ok, value} -> {:ok, value}
+            :error -> {:ok, %{"message" => "message not found", "name" => "Error"}}
+          end
+
+        {:reply, reply, {bodies, [{key, reply} | calls]}}
+      end
+
+      def handle_call({:call, name, _args}, _from, {bodies, calls}) do
+        {:reply, {:ok, nil}, {bodies, [{name, nil} | calls]}}
+      end
+
+      def handle_call(:calls, _from, {_bodies, calls} = state) do
+        {:reply, Enum.reverse(calls), state}
+      end
+    end
+
+    defp reply_to(root, key, ts) do
+      msg("@a.ed25519", key, ts, %{
+        "type" => "post",
+        "text" => "answering",
+        "root" => root,
+        "branch" => root
+      })
+    end
+
+    defp head_post(key, text) do
+      msg("@a.ed25519", key, 1_000, %{"type" => "post", "text" => text})
+    end
+
+    defp gets(client), do: BodyClient.calls(client)
+
+    defp finalize_with(st, item) do
+      {:noreply, st} = Timeline.handle_info({Client, :latest_ref, {:item, item}}, st)
+      st
+    end
+
+    test "is fetched into the window and heads its row, with the reply once" do
+      head = head_post("%head=.sha256", "the original")
+      client = start_supervised!({BodyClient, %{"%head=.sha256" => head["value"]}})
+      reply = reply_to("%head=.sha256", "%reply=.sha256", 9_000)
+
+      st =
+        drain_state(status: :ok, pending: %{}, latest_ref: :latest_ref, acc: [], client: client)
+
+      st = finalize_with(st, reply)
+
+      # one row for the conversation, headed by the post that was missing
+      assert [row] = st.messages.feed
+      assert row.kind == :thread
+      assert row.rooted?
+      assert row.root_key == "%head=.sha256"
+      assert row.msg["key"] == "%head=.sha256"
+      assert row.msg["value"]["content"]["text"] == "the original"
+
+      # the reply is a preview of that row, and only once
+      assert row.replies == 1
+      assert Enum.map(row.recent, & &1["key"]) == ["%reply=.sha256"]
+
+      # the body was asked for once and kept for later reloads
+      assert Enum.count(gets(client), &match?({key, _} when key == "%head=.sha256", &1)) == 1
+      assert st.adopted["%head=.sha256"]["key"] == "%head=.sha256"
+    end
+
+    test "is not re-asked after the store says it does not hold it" do
+      client = start_supervised!({BodyClient, %{}})
+      reply = reply_to("%gone=.sha256", "%reply=.sha256", 9_000)
+
+      st =
+        drain_state(status: :ok, pending: %{}, latest_ref: :latest_ref, acc: [], client: client)
+
+      st = finalize_with(st, reply)
+
+      # nothing to adopt: the reply still heads its own row and says so
+      assert [row] = st.messages.feed
+      refute row.rooted?
+      assert row.root_key == "%gone=.sha256"
+      assert MapSet.member?(st.adopt_tried, "%gone=.sha256")
+
+      # a later finalize does not ask again
+      st = finalize_with(st, head_post("%other=.sha256", "another post"))
+
+      assert Enum.count(gets(client), &match?({key, _} when key == "%gone=.sha256", &1)) == 1
+      assert Enum.any?(st.messages.feed, &(&1.msg["key"] == "%other=.sha256"))
+    end
+
+    test "a body already adopted rides a fresh window without another get" do
+      head = head_post("%head=.sha256", "the original")
+      client = start_supervised!({BodyClient, %{"%head=.sha256" => head["value"]}})
+      reply = reply_to("%head=.sha256", "%reply=.sha256", 9_000)
+
+      st =
+        drain_state(
+          status: :ok,
+          pending: %{},
+          latest_ref: :latest_ref,
+          acc: [reply],
+          adopted: %{"%head=.sha256" => head},
+          client: client
+        )
+
+      st = finalize_with(st, head_post("%other=.sha256", "another post"))
+
+      row = Enum.find(st.messages.feed, &(&1.kind == :thread))
+      assert row.rooted?
+      assert row.msg["key"] == "%head=.sha256"
+      refute Enum.any?(gets(client), &match?({key, _} when key == "%head=.sha256", &1))
+    end
+  end
+
   describe "blob wants" do
     # A body embedding an image the store has never seen, with every
     # profile already known — the finalize shape where the worker used

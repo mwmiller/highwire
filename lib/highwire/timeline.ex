@@ -128,6 +128,29 @@ defmodule HighWire.Timeline do
   # and the deepest message reached heads the row instead.
   @thread_root_depth 32
 
+  # A reply can land in the window without the post it answers: the
+  # per-feed streams carry each feed's recent history only, and a peer may
+  # answer a conversation older than that. The row then reads "the post
+  # this replies to isn't shown here", and the tab draws the reply beside
+  # the loaded thread instead of inside it. So the fold fetches the
+  # missing chain up to the thread's head — the same `get` the post viewer
+  # walks with — and keeps the fetched bodies in the window. The budget
+  # bounds one finalize: a deeper chain continues on the next pass rather
+  # than fanning out remote reads in front of a live item.
+  @adopt_messages 3
+  @adopt_timeout 1_500
+
+  # Fetched heads ride the window from then on, so a reload does not
+  # forget a conversation it just rebuilt. Bounded: only a gap adopts and
+  # the bodies are small, but a long session could meet many.
+  @adopted_cap 200
+
+  # Keys whose fetch came back empty. A parent the store does not hold is
+  # not re-asked on every finalize — that would put a timeout in front of
+  # each live item for nothing. The set resets when the window reopens, so
+  # a later reload gets one more look.
+  @adopt_tried_cap 5_000
+
   # How many resolved roots the thread graph keeps. Message bodies age out
   # of the window; the one-line skeleton that says which conversation they
   # belonged to does not need to. Past this, the graph is rebuilt from the
@@ -958,6 +981,10 @@ defmodule HighWire.Timeline do
       # conversation survives the window ageing its middle out (see
       # fold_thread_roots/2 and HighWire.ThreadGraph).
       thread_roots: ThreadGraph.load(),
+      # Bodies fetched from outside the window to complete a thread whose
+      # reply arrived alone (see adopt_missing/1).
+      adopted: %{},
+      adopt_tried: MapSet.new(),
       messages: empty_payload(),
       blob_ls_ref: nil,
       blob_timer: nil,
@@ -2066,9 +2093,9 @@ defmodule HighWire.Timeline do
 
   # get unboxes private content in place (value only, private: true) —
   # the one way to read a private message outside silkpurse's views.
-  defp get_msg(client, key) do
+  defp get_msg(client, key, timeout \\ 5_000) do
     if is_pid(client) and Process.alive?(client) do
-      Client.call(client, ["get"], [%{"id" => key, "private" => true}], 5_000)
+      Client.call(client, ["get"], [%{"id" => key, "private" => true}], timeout)
       |> get_value(key)
     else
       nil
@@ -3232,7 +3259,12 @@ defmodule HighWire.Timeline do
   # vanish. One drain at a time: a reload while one is still flying
   # skips reopening it, and the drain's :done/:error clears the ref.
   defp open_windows(state) do
+    # A fresh window gets a fresh look at parents the last one could not
+    # read: a peer that was offline may answer now, and the gap is worth
+    # one retry per reload rather than a permanent give-up.
     state = %{state | pending: open_feeds(state), acc: []}
+    state = Map.put(state, :adopt_tried, MapSet.new())
+
     maybe_open_drain(state)
   catch
     _, _ -> state
@@ -3623,6 +3655,12 @@ defmodule HighWire.Timeline do
   # payload is already final, and the rebuild needs the window that
   # built it. The next reload resets acc anyway.
   defp finalize(state) do
+    # A reply whose parent aged out of the window has its conversation
+    # elsewhere: fetch the missing head into the window before the fold,
+    # so the reply seats under a row that shows the post it answers and
+    # the tab's loaded thread and the window row are one row, not two.
+    state = adopt_missing(state)
+
     # Fold the thread graph before the rows: a reply whose parent has aged
     # out of the window still lands in its conversation instead of heading
     # a row of its own.
@@ -4917,6 +4955,90 @@ defmodule HighWire.Timeline do
 
     (branches ++ [c["root"]])
     |> Enum.find(fn key -> is_binary(key) and key != msg["key"] and msg_id?(key) end)
+  end
+
+  # Pull the conversation a lone reply names into the window.
+  #
+  # `thread_root/3` answers with a key the window does not hold when a
+  # reply's parent has aged out and the graph has never seen it. That key
+  # is the post the reader is told is missing, so it is fetched from the
+  # engine and joined to the window; the next round resolves the chain
+  # from there — a parent that is itself a reply names the hop above it,
+  # and the walk ends at the thread's head. Fetched bodies are remembered
+  # in `adopted`, so later reloads rebuild the same thread without asking
+  # again; a key the store cannot answer is remembered as tried instead.
+  defp adopt_missing(state) do
+    adopted = Map.get(state, :adopted, %{})
+    state = %{state | acc: merge_adopted(state.acc, adopted)}
+    adopt_pass(state, @adopt_messages)
+  end
+
+  defp adopt_pass(state, 0), do: state
+
+  defp adopt_pass(state, budget) do
+    case missing_head(state) do
+      nil -> state
+      key -> state |> adopt_head(key) |> adopt_pass(budget - 1)
+    end
+  end
+
+  # The first key a post names as its head that the window holds no body
+  # for — and has not already asked about. A rootless post answers with
+  # its own key, which is in the window, so it never asks for anything.
+  defp missing_head(state) do
+    by_key = Map.new(state.acc, fn msg -> {msg["key"], msg} end)
+    roots = thread_roots(state)
+    tried = Map.get(state, :adopt_tried, MapSet.new())
+
+    state.acc
+    |> Enum.reduce_while(nil, fn msg, nil ->
+      with true <- post?(msg),
+           key when is_binary(key) <- thread_root(msg, by_key, roots),
+           false <- Map.has_key?(by_key, key),
+           false <- MapSet.member?(tried, key) do
+        {:halt, key}
+      else
+        _ -> {:cont, nil}
+      end
+    end)
+  end
+
+  defp adopt_head(state, key) do
+    tried = MapSet.put(Map.get(state, :adopt_tried, MapSet.new()), key)
+    tried = if MapSet.size(tried) > @adopt_tried_cap, do: MapSet.new([key]), else: tried
+    state = Map.put(state, :adopt_tried, tried)
+
+    case get_msg(state.client, key, @adopt_timeout) do
+      nil ->
+        state
+
+      msg ->
+        state
+        |> Map.put(:acc, [msg | state.acc])
+        |> Map.put(:adopted, remember_adopted(state, key, msg))
+    end
+  end
+
+  defp remember_adopted(state, key, msg) do
+    adopted = Map.get(state, :adopted, %{})
+
+    if map_size(adopted) >= @adopted_cap do
+      adopted
+    else
+      Map.put(adopted, key, msg)
+    end
+  end
+
+  # A fetched body joins the window for every pass that follows, so the
+  # reload heartbeat cannot age it back out of the thread it completes.
+  defp merge_adopted(acc, adopted) when map_size(adopted) == 0, do: acc
+
+  defp merge_adopted(acc, adopted) do
+    have = MapSet.new(acc, & &1["key"])
+
+    Enum.reduce(adopted, acc, fn {_key, msg}, acc ->
+      if MapSet.member?(have, msg["key"]), do: acc, else: [msg | acc]
+    end)
   end
 
   # key → the thread head that key belongs to, for every post the fold has
