@@ -13,7 +13,9 @@ defmodule HighWireWeb.DiagnosticsLive do
   Probes run on demand (the page re-probes on a short timer while it is
   the active tab) through `HighWire.Timeline.diagnose/0`, which reuses the
   authenticated engine client, so the numbers reflect the live engine and
-  not a cached guess. Reaches here from Settings → Information.
+  not a cached guess. The disk summary walks the whole engine home, so it
+  is measured in a background task and the section fills in when the walk
+  finishes. Reaches here from Settings → Information.
   """
 
   use HighWireWeb, :live_view
@@ -31,15 +33,12 @@ defmodule HighWireWeb.DiagnosticsLive do
       Process.send_after(self(), :reprobe, @reprobe_ms)
     end
 
-    storage = Storage.summary()
-
     {:ok,
      socket
      |> assign_new(:gossip, fn -> %{connected: 0, pulse: 0} end)
      |> assign(:page_title, "Diagnostics")
      |> assign(:report, Timeline.diagnose())
-     |> assign(:storage, storage.areas)
-     |> assign(:storage_total, Storage.format(storage.total))
+     |> assign_async(:storage, fn -> {:ok, %{storage: Storage.summary()}} end)
      |> assign(:reprobe_s, div(@reprobe_ms, 1000))
      |> assign(:version, HighWire.version())}
   end
@@ -120,10 +119,18 @@ defmodule HighWireWeb.DiagnosticsLive do
             Storage
           </h2>
 
-          <p class="mt-3 text-sm text-dim">{@storage_total} on disk.</p>
+          <p :if={@storage.loading != []} class="mt-3 text-sm text-dim">Measuring the disk…</p>
 
-          <ul class="mt-3 space-y-1 text-sm">
-            <li :for={area <- @storage} class="flex items-baseline justify-between gap-3">
+          <p :if={@storage.failed} class="mt-3 text-sm text-dim">
+            Could not measure this install.
+          </p>
+
+          <p :if={@storage.ok?} class="mt-3 text-sm text-dim">
+            {Storage.format(@storage.result.total)} on disk.
+          </p>
+
+          <ul :if={@storage.ok?} class="mt-3 space-y-1 text-sm">
+            <li :for={area <- @storage.result.areas} class="flex items-baseline justify-between gap-3">
               <span class="min-w-0 truncate text-paper">{area.label}</span>
               <span class="shrink-0 text-dim">{Storage.format(area.bytes)} · {area.files} files</span>
             </li>

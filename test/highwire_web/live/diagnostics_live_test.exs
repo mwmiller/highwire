@@ -20,6 +20,16 @@ defmodule HighWireWeb.DiagnosticsLiveTest do
       assert html =~ ~s(href="#window")
     end
 
+    test "measures the disk in the background and fills the section in", %{conn: conn} do
+      {:ok, view, html} = live(conn, "/diagnostics")
+
+      # The first paint must not wait on a walk of the whole engine home.
+      assert html =~ "Measuring the disk"
+      refute html =~ "on disk."
+
+      assert render_async(view) =~ "on disk."
+    end
+
     test "a down sidecar reports its state", %{conn: conn} do
       {:ok, _view, html} = live(conn, "/diagnostics")
 
