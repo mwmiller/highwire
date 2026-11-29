@@ -1196,6 +1196,60 @@ defmodule HighWireWeb.TimelineLiveTest do
     refute html =~ "the main topic"
   end
 
+  test "the author field narrows the rows on screen", %{conn: conn} do
+    now = System.system_time(:millisecond)
+
+    alice =
+      ssb_msg("%alice-author.sha256", "@alice.ed25519", now - 1_000, %{
+        "type" => "post",
+        "text" => "garden plans"
+      })
+
+    bob =
+      ssb_msg("%bob-author.sha256", "@bob.ed25519", now, %{
+        "type" => "post",
+        "text" => "garden tools"
+      })
+
+    {:ok, view, _html} = live(conn, "/")
+    notify(view, feed_payload([alice, bob]))
+
+    # The rows on screen answer the field too, not just the index: the
+    # window filter reads the same query the index does.
+    _html = render_change(view, "search", %{"q" => "author:@alice"})
+    html = wait_for_search_answer(view)
+
+    assert html =~ "garden plans"
+    refute html =~ "garden tools"
+  end
+
+  test "the channel field narrows the rows on screen", %{conn: conn} do
+    now = System.system_time(:millisecond)
+
+    filed =
+      ssb_msg("%filed-channel.sha256", "@alice.ed25519", now - 1_000, %{
+        "type" => "post",
+        "text" => "tour dates",
+        "channel" => "/music"
+      })
+
+    other =
+      ssb_msg("%other-channel.sha256", "@bob.ed25519", now, %{
+        "type" => "post",
+        "text" => "tour photos",
+        "channel" => "/photos"
+      })
+
+    {:ok, view, _html} = live(conn, "/")
+    notify(view, feed_payload([filed, other]))
+
+    _html = render_change(view, "search", %{"q" => "channel:#music tour"})
+    html = wait_for_search_answer(view)
+
+    assert html =~ "tour dates"
+    refute html =~ "tour photos"
+  end
+
   test "an empty search shows how to narrow by author and channel", %{conn: conn} do
     now = System.system_time(:millisecond)
 

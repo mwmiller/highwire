@@ -25,9 +25,9 @@ defmodule HighWire.SearchIndex do
   arrive — no staging batch — so a query task always sees them.
 
   A record holds the text once — the original, which is what the feed's
-  snippet needs — and the query matches it with a case-insensitive
-  literal, so the index carries no second, downcased copy of every text
-  and author. Those copies were 194 MiB of a 420 MiB file: the same 264k
+  snippet needs — and the query matches it with case-insensitive words,
+  so the index carries no second, downcased copy of every text and
+  author. Those copies were 194 MiB of a 420 MiB file: the same 264k
   records without them measure 225 MiB. Matching them with a plain byte
   search took ~0.43s per fold, matching the originals with `Regex` takes
   ~0.56s, and downcasing every record *per query* — the third option —
@@ -50,6 +50,7 @@ defmodule HighWire.SearchIndex do
   use GenServer
   require Logger
 
+  alias HighWire.SearchQuery
   alias HighWire.SSB.{Client, Keys, Sidecar}
 
   @table :highwire_search
@@ -121,13 +122,11 @@ defmodule HighWire.SearchIndex do
   # no matches rather than crashing the task, which would leave the
   # LiveView waiting on results forever.
   defp query(ql) do
-    %{text: text, author: author, channel: channel} = parse(ql)
-
-    # Escaped, so the words are a literal and never a pattern; `:unicode`,
-    # because a plain `:caseless` folds ASCII only. The words go in raw —
-    # downcasing them first would lose `İstanbul`.
-    re = if text == "", do: nil, else: Regex.compile!(Regex.escape(text), "iu")
-    want = %{re: re, author: author, channel: channel}
+    # The query is read once, here in the task, and its words are compiled
+    # into escaped `iu` patterns: a word is a literal and never a pattern,
+    # and `:unicode` folds more than the ASCII `:caseless` would. The words
+    # stay as typed — downcasing them first would lose `İstanbul`.
+    want = SearchQuery.parse(ql)
 
     :dets.foldl(&collect(&1, &2, want), :gb_sets.empty(), @table)
     |> :gb_sets.to_list()
@@ -151,7 +150,7 @@ defmodule HighWire.SearchIndex do
   # `:re` cannot raise on either.
   defp collect({key, author, text, ts, channel}, acc, want)
        when is_binary(key) and is_integer(ts) do
-    if wanted?(want, author, text, channel) do
+    if SearchQuery.match?(want, author, text, channel) do
       cap_hits(:gb_sets.add_element({ts, key, author, text}, acc))
     else
       acc
@@ -161,74 +160,6 @@ defmodule HighWire.SearchIndex do
   # Anything else is not a row this index can match; skipping it beats
   # taking the query task down.
   defp collect(_record, acc, _want), do: acc
-
-  # Words, whose post it is, and where it was posted: a row answers all
-  # three, and the two that were not asked for answer to anything.
-  defp wanted?(%{re: re, author: author, channel: channel}, a, t, c) do
-    author_ok?(author, a) and channel_ok?(channel, c) and text_ok?(re, t, a)
-  end
-
-  defp author_ok?(nil, _author), do: true
-
-  defp author_ok?(want, author) when is_binary(author),
-    do: String.contains?(String.downcase(author), want)
-
-  defp author_ok?(_want, _author), do: false
-
-  defp channel_ok?(nil, _channel), do: true
-  defp channel_ok?(want, channel) when is_binary(channel), do: channel_name(channel) == want
-  defp channel_ok?(_want, _channel), do: false
-
-  defp text_ok?(nil, _text, _author), do: true
-
-  defp text_ok?(re, text, author) do
-    Regex.match?(re, text || "") or (is_binary(author) and Regex.match?(re, author))
-  end
-
-  # A query is words, optionally narrowed: `author:` (or `from:`) for
-  # whose post it is, `channel:` for where it was posted. Whatever is
-  # left is the text to match. The leading `@`, `~`, `#` or `/` a reader
-  # might type is not part of the name, and names compare without case.
-  defp parse(ql) do
-    {author, channel, words} =
-      ql
-      |> String.split(~r/\s+/, trim: true)
-      |> Enum.reduce({nil, nil, []}, &word/2)
-
-    %{text: words |> Enum.reverse() |> Enum.join(" "), author: author, channel: channel}
-  end
-
-  defp word(text, acc) do
-    case String.split(text, ":", parts: 2) do
-      [field, value] when value != "" -> field(String.downcase(field), value, text, acc)
-      _ -> keep(text, acc)
-    end
-  end
-
-  defp field(name, value, _text, {_author, channel, words}) when name in ["author", "from"],
-    do: {author_name(value), channel, words}
-
-  defp field("channel", value, _text, {author, _channel, words}),
-    do: {author, channel_name(value), words}
-
-  # Anything else is a word of the query, colon and all.
-  defp field(_name, _value, text, acc), do: keep(text, acc)
-
-  defp keep(text, {author, channel, words}), do: {author, channel, [text | words]}
-
-  defp author_name(value) do
-    value
-    |> String.trim_leading("@")
-    |> String.trim_leading("~")
-    |> String.downcase()
-  end
-
-  defp channel_name(value) do
-    value
-    |> String.trim_leading("#")
-    |> String.trim_leading("/")
-    |> String.downcase()
-  end
 
   # The fold visits the table in key order, so nothing bounds it: keep
   # only the newest @max_hits. The tuple sorts by ts first (then the

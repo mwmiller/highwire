@@ -29,6 +29,7 @@ defmodule HighWireWeb.TimelineLive do
   alias HighWire.Drafts
   alias HighWire.Markdown
   alias HighWire.SearchIndex
+  alias HighWire.SearchQuery
   alias HighWire.SSB.Relations
   alias HighWire.SSB.Sidecar
   alias HighWire.Timeline
@@ -2432,10 +2433,11 @@ defmodule HighWireWeb.TimelineLive do
         page_rows
 
       q ->
-        direct = Enum.filter(page_rows, &matches_query?(&1, q))
+        query = SearchQuery.parse(q)
+        direct = Enum.filter(page_rows, &matches_query?(&1, query))
         known = MapSet.new(direct, &row_uid/1)
 
-        window_rows = matched_threads(assigns.messages, q)
+        window_rows = matched_threads(assigns.messages, query)
 
         window =
           assigns.feed
@@ -2449,13 +2451,10 @@ defmodule HighWireWeb.TimelineLive do
     end
   end
 
-  defp matched_threads(messages, q) do
-    ql = String.downcase(q)
-
+  defp matched_threads(messages, query) do
     messages
     |> Enum.filter(fn msg ->
-      String.contains?(String.downcase(author_of(msg)), ql) or
-        String.contains?(String.downcase(text(msg)), ql)
+      SearchQuery.match?(query, author_of(msg), text(msg), content(msg)["channel"])
     end)
     |> Enum.map(&thread_id/1)
     |> Enum.reject(&is_nil/1)
@@ -2476,12 +2475,13 @@ defmodule HighWireWeb.TimelineLive do
     end
   end
 
-  defp matches_query?(_row, ""), do: true
-
-  defp matches_query?(row, q) do
-    String.contains?(String.downcase(author_of(row.msg)), q) or
-      String.contains?(String.downcase(text(row.msg)), q) or
-      Enum.any?(contact_people(row), &String.contains?(String.downcase(&1), q))
+  defp matches_query?(row, query) do
+    SearchQuery.match?(
+      query,
+      author_of(row.msg),
+      text(row.msg),
+      content(row.msg)["channel"]
+    ) or SearchQuery.match_names?(query, contact_people(row))
   end
 
   # -- view filters ------------------------------------------------------
