@@ -336,6 +336,15 @@ defmodule HighWireWeb.PostLiveTest do
 
       assert render(view) =~ "a few replies"
     end
+
+    test "the rail says so when a thread has no replies yet", %{conn: conn} do
+      key = Base.url_encode64("%rail-empty=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+
+      seed_thread(view, msg(@alice, "%rail-empty=.sha256", "the post"), [])
+
+      assert render(view) =~ "no replies"
+    end
   end
 
   describe "message anchors" do

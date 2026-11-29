@@ -670,7 +670,7 @@ defmodule HighWireWeb.PostLive do
             <Relationship.badge standing={standing(@relationships, who)} class="ml-auto" />
           </Nav.rail_link>
 
-          <p :if={@reply_count > 0} class="px-4 pt-3 text-xs text-faint">
+          <p class="px-4 pt-3 text-xs text-faint">
             {Timeline.reply_summary(@reply_count)}
           </p>
         </div>
