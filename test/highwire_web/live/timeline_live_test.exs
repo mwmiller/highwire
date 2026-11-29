@@ -1250,6 +1250,45 @@ defmodule HighWireWeb.TimelineLiveTest do
     refute html =~ "tour photos"
   end
 
+  test "search results leave out a blocked feed and a row already on screen", %{conn: conn} do
+    now = System.system_time(:millisecond)
+
+    shown =
+      ssb_msg("%shown-hit.sha256", "@alice.ed25519", now, %{
+        "type" => "post",
+        "text" => "needle in the open"
+      })
+
+    {:ok, view, _html} = live(conn, "/")
+    notify(view, feed_payload([shown], blocked: ["@mallory.ed25519"]))
+
+    _html = render_change(view, "search", %{"q" => "needle"})
+    _html = wait_for_search_answer(view)
+
+    send(
+      view.pid,
+      {:search_results, "needle",
+       [
+         %{key: "%shown-hit.sha256", author: "@alice.ed25519", text: "needle in the open", ts: 2},
+         %{
+           key: "%blocked-hit.sha256",
+           author: "@mallory.ed25519",
+           text: "needle in the dark",
+           ts: 1
+         }
+       ]}
+    )
+
+    html = render(view)
+
+    # The one already on screen stays a row, not a second entry; the
+    # blocked feed's post is not shown at all; and with nothing left the
+    # results section is gone.
+    refute html =~ ~s(id="search-results")
+    refute html =~ "needle in the dark"
+    assert count(html, "needle in the open") == 1
+  end
+
   test "an empty search shows how to narrow by author and channel", %{conn: conn} do
     now = System.system_time(:millisecond)
 
@@ -2414,6 +2453,7 @@ defmodule HighWireWeb.TimelineLiveTest do
     follows = Keyword.get(opts, :follows, [])
     suggestions = Keyword.get(opts, :suggestions, [])
     contacts = Keyword.get(opts, :contacts, [])
+    blocked = Keyword.get(opts, :blocked, [])
     likes = HighWire.Timeline.likes_state(msgs)
     counts = HighWire.Timeline.like_counts(likes)
 
@@ -2440,7 +2480,8 @@ defmodule HighWireWeb.TimelineLiveTest do
       self_id: self_id,
       profiles: %{},
       suggestions: suggestions,
-      contacts: contacts
+      contacts: contacts,
+      blocked: blocked
     }
   end
 

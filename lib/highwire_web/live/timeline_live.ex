@@ -1427,6 +1427,12 @@ defmodule HighWireWeb.TimelineLive do
   def render(assigns) do
     page = Map.get(assigns.paged, assigns.view, %{rows: [], more: false})
     rows = search_rows(assigns, page.rows)
+
+    # The hits come from the whole store, so they know nothing of the
+    # block list or of what the window already shows. Drop both here:
+    # a blocked feed is not the reader's to read, and a post already on
+    # screen as a row does not need a second entry under the results.
+    assigns = assign(assigns, search_hits: visible_hits(assigns, rows))
     ui = ui_state(assigns, page, rows)
     relationships = relationships(assigns, rows)
 
@@ -2449,6 +2455,15 @@ defmodule HighWireWeb.TimelineLive do
 
         Enum.sort_by(direct ++ window, & &1.activity, :desc)
     end
+  end
+
+  defp visible_hits(assigns, rows) do
+    blocked = MapSet.new(Map.get(assigns, :blocked, []))
+    on_screen = MapSet.new(rows, &row_uid/1)
+
+    Enum.reject(assigns.search_hits, fn hit ->
+      MapSet.member?(blocked, hit.author) or MapSet.member?(on_screen, hit.key)
+    end)
   end
 
   defp matched_threads(messages, query) do
