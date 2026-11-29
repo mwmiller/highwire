@@ -187,8 +187,8 @@ defmodule HighWire.SearchIndex do
 
   # A query is words, optionally narrowed: `author:` (or `from:`) for
   # whose post it is, `channel:` for where it was posted. Whatever is
-  # left is the text to match. The leading `@`, `#` or `/` a reader might
-  # type is not part of the name, and names compare without case.
+  # left is the text to match. The leading `@`, `~`, `#` or `/` a reader
+  # might type is not part of the name, and names compare without case.
   defp parse(ql) do
     {author, channel, words} =
       ql
@@ -216,7 +216,12 @@ defmodule HighWire.SearchIndex do
 
   defp keep(text, {author, channel, words}), do: {author, channel, [text | words]}
 
-  defp author_name(value), do: value |> String.trim_leading("@") |> String.downcase()
+  defp author_name(value) do
+    value
+    |> String.trim_leading("@")
+    |> String.trim_leading("~")
+    |> String.downcase()
+  end
 
   defp channel_name(value) do
     value

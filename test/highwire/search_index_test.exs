@@ -84,6 +84,12 @@ defmodule HighWire.SearchIndexTest do
     SearchIndex.search("author:@alice #{tag}", self())
     assert_receive {:search_results, _, hits}, 2_000
     assert Enum.map(hits, & &1.key) == [key]
+
+    # A reader may mark a name with `~` instead of `@`, and `from:` is
+    # the same field.
+    SearchIndex.search("from:~alice #{tag}", self())
+    assert_receive {:search_results, _, tilde_hits}, 2_000
+    assert Enum.map(tilde_hits, & &1.key) == [key]
   end
 
   test "channel: narrows a search to one channel", %{key: key} do

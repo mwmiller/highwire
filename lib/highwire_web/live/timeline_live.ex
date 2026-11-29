@@ -1791,9 +1791,21 @@ defmodule HighWireWeb.TimelineLive do
             >
               Some results may be missing.
             </p>
-            <p :if={@empty_search?} role="status" class="px-4 py-3 text-sm text-dim">
+            <p :if={@empty_search?} role="status" class="px-4 pt-3 text-sm text-dim">
               {search_empty_message(@index_status, @q)}
             </p>
+            <%!-- An empty result is where a query that needs narrowing is
+            most likely to be, so the syntax is said here rather than
+            left to be guessed. --%>
+            <div
+              :if={@empty_search?}
+              id="search-syntax-hint"
+              class="px-4 pb-3 pt-1 text-xs text-faint"
+            >
+              Add <code class="font-mono text-dim">author:@name</code>
+              to search one person's posts, or <code class="font-mono text-dim">channel:#tag</code>
+              to search one channel.
+            </div>
             <p
               :if={@status == :ok and @rows == [] and @view == :private and @q == ""}
               class="px-4 py-3 text-sm text-dim"

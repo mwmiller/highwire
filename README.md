@@ -91,6 +91,33 @@ first move, not a habit.
   enough — OTP resolves a NIF's dependencies from the NIF's own
   directory — and the workflow fails the build if the DLL is missing.
 
+## Search
+
+The timeline's search box matches words against post text and the
+author, and narrows a query with two fields:
+
+| Field | Narrows to |
+| --- | --- |
+| `author:` or `from:` | posts by one feed |
+| `channel:` | posts filed under one channel |
+
+```text
+author:@matt garden
+channel:#music tour
+channel:music
+```
+
+`author:` and `from:` are the same field. Its value matches anywhere in
+a feed id, so a short name is enough; a leading `@` or `~` is optional,
+and case is ignored. `channel:` compares the whole channel name rather
+than part of it; a leading `#` or `/` is optional, and case is ignored.
+Giving either field more than once uses the last value. Whatever is
+left in the query matches post text and the author's feed id.
+
+A field the search does not know falls back to plain words instead of
+refusing: `topic:#music` searches for that literal text, as does a field
+with nothing after the colon.
+
 ## Data and identity
 
 Data lives in `~/.highwire` (override with `HIGHWIRE_HOME`) — as the

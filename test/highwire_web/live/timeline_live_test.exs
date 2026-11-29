@@ -1196,6 +1196,32 @@ defmodule HighWireWeb.TimelineLiveTest do
     refute html =~ "the main topic"
   end
 
+  test "an empty search shows how to narrow by author and channel", %{conn: conn} do
+    now = System.system_time(:millisecond)
+
+    post =
+      ssb_msg("%hint-root.sha256", "@alice.ed25519", now, %{
+        "type" => "post",
+        "text" => "a garden note"
+      })
+
+    {:ok, view, html} = live(conn, "/")
+
+    # The hint belongs to the moment a search comes up empty; a timeline
+    # with no query is not the place for a lesson in syntax.
+    refute html =~ "search-syntax-hint"
+
+    notify(view, feed_payload([post]))
+
+    render_change(view, "search", %{"q" => "zzznope"})
+    html = wait_for_search_answer(view)
+
+    assert html =~ "Nothing matches"
+    assert html =~ ~s(id="search-syntax-hint")
+    assert html =~ "author:@name"
+    assert html =~ "channel:#tag"
+  end
+
   test "search reaches a nested reply through its thread's row", %{conn: conn} do
     now = System.system_time(:millisecond)
 
