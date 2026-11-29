@@ -104,19 +104,26 @@ defmodule HighWire.SearchIndex do
       send(owner, {:search_results, "", []})
       :ok
     else
-      # start_child exits rather than answering when the supervisor is
-      # gone, which is a failed search like any other to the caller.
-      try do
-        case Task.Supervisor.start_child(HighWire.TaskSupervisor, fn ->
-               send(owner, {:search_results, ql, query(ql)})
-             end) do
-          {:ok, _pid} -> :ok
-          {:error, reason} -> {:error, reason}
-        end
-      catch
-        :exit, reason -> {:error, reason}
-      end
+      search(SearchQuery.parse(ql), ql, owner)
     end
+  end
+
+  @doc """
+  Search a query the caller has already read, answering under `key` —
+  the text an owner matches the answer against what it asked for.
+  """
+  @spec search(SearchQuery.t(), String.t(), pid()) :: :ok | {:error, term()}
+  def search(%SearchQuery{} = query, key, owner) when is_binary(key) and is_pid(owner) do
+    # start_child exits rather than answering when the supervisor is
+    # gone, which is a failed search like any other to the caller.
+    case Task.Supervisor.start_child(HighWire.TaskSupervisor, fn ->
+           send(owner, {:search_results, key, query(query)})
+         end) do
+      {:ok, _pid} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  catch
+    :exit, reason -> {:error, reason}
   end
 
   # Runs in a query task, never in the GenServer — a DETS fold over the
@@ -124,13 +131,11 @@ defmodule HighWire.SearchIndex do
   # items in the index's mailbox. A closed table (open failed) answers
   # no matches rather than crashing the task, which would leave the
   # LiveView waiting on results forever.
-  defp query(ql) do
-    # The query is read once, here in the task, and its words are compiled
-    # into escaped `iu` patterns: a word is a literal and never a pattern,
-    # and `:unicode` folds more than the ASCII `:caseless` would. The words
-    # stay as typed — downcasing them first would lose `İstanbul`.
-    want = SearchQuery.parse(ql)
-
+  # A query's words are compiled into escaped `iu` patterns by the time
+  # it arrives: a word is a literal and never a pattern, and `:unicode`
+  # folds more than the ASCII `:caseless` would. The words stay as typed
+  # — downcasing them first would lose `İstanbul`.
+  defp query(%SearchQuery{} = want) do
     :dets.foldl(&collect(&1, &2, want), :gb_sets.empty(), @table)
     |> :gb_sets.to_list()
     |> Enum.reverse()
@@ -139,13 +144,22 @@ defmodule HighWire.SearchIndex do
     end)
   rescue
     e ->
-      Logger.warning("[search_index] query #{inspect(ql)} failed: #{Exception.message(e)}")
+      Logger.warning(
+        "[search_index] query #{inspect(search_key(want))} failed: #{Exception.message(e)}"
+      )
+
       []
   catch
     kind, reason ->
-      Logger.warning("[search_index] query #{inspect(ql)} failed: #{inspect({kind, reason})}")
+      Logger.warning(
+        "[search_index] query #{inspect(search_key(want))} failed: #{inspect({kind, reason})}"
+      )
+
       []
   end
+
+  # The query as the log can say it without the compiled patterns.
+  defp search_key(%SearchQuery{} = want), do: {want.author, want.channel, want.words}
 
   # The table holds one record layout: the original text and author, the
   # channel the post was filed under, and nothing else to match against.

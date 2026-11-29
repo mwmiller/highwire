@@ -43,6 +43,18 @@ defmodule HighWire.SearchQueryTest do
     assert match?("topic:#music", "@alice.ed25519", "a post about topic:#music")
   end
 
+  test "more author ids answer the same field" do
+    query =
+      SearchQuery.parse("author:alice garden") |> SearchQuery.with_author_ids(["@alice.name"])
+
+    assert SearchQuery.match?(query, "@alice.name", "a garden", nil)
+    assert SearchQuery.match?(query, "@alice.ed25519", "a garden", nil)
+    refute SearchQuery.match?(query, "@bob.ed25519", "a garden", nil)
+
+    # A query without the field is unchanged.
+    assert SearchQuery.with_author_ids(SearchQuery.parse("garden"), ["@alice.name"]).author == nil
+  end
+
   test "names answer a query a contact row is about" do
     assert SearchQuery.match_names?(SearchQuery.parse("bob"), ["@bob.ed25519"])
     refute SearchQuery.match_names?(SearchQuery.parse("bob"), ["@alice.ed25519"])

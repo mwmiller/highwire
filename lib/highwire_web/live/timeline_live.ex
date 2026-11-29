@@ -396,8 +396,9 @@ defmodule HighWireWeb.TimelineLive do
   # the previous query's hits stay up, still the best answer on screen.
   defp kick_search(socket, qtrim, qd) do
     socket = assign(socket, search_q_kicked: qd, search_state: :pending)
+    query = qtrim |> SearchQuery.parse() |> named_authors(socket.assigns.profiles)
 
-    case SearchIndex.search(qtrim, self()) do
+    case SearchIndex.search(query, qtrim, self()) do
       :ok ->
         socket
 
@@ -2496,7 +2497,7 @@ defmodule HighWireWeb.TimelineLive do
         page_rows
 
       q ->
-        query = SearchQuery.parse(q)
+        query = q |> SearchQuery.parse() |> named_authors(assigns.profiles)
         direct = Enum.filter(page_rows, &matches_query?(&1, query))
         known = MapSet.new(direct, &row_uid/1)
 
@@ -2513,6 +2514,26 @@ defmodule HighWireWeb.TimelineLive do
         Enum.sort_by(direct ++ window, & &1.activity, :desc)
     end
   end
+
+  # A feed id says nothing to a reader who knows the person by name, so
+  # a name in the author field answers the ids it belongs to as well.
+  # Only the loaded profiles can say which those are.
+  defp named_authors(query, profiles) when is_map(profiles) do
+    case query.author do
+      [name] ->
+        ids =
+          for {id, _profile} <- profiles,
+              String.contains?(String.downcase(Ident.display_name(id, profiles)), name),
+              do: id
+
+        SearchQuery.with_author_ids(query, ids)
+
+      _ ->
+        query
+    end
+  end
+
+  defp named_authors(query, _profiles), do: query
 
   defp visible_hits(assigns, rows) do
     blocked = MapSet.new(Map.get(assigns, :blocked, []))

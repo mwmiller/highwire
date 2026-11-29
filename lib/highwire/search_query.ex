@@ -68,6 +68,20 @@ defmodule HighWire.SearchQuery do
     Enum.all?(res, fn re -> Enum.any?(names, &Regex.match?(re, &1)) end)
   end
 
+  @doc """
+  The same query with more feed ids answering its author field.
+
+  `author:` is matched against feed ids, which say nothing to a reader
+  who knows the person by name; the caller turns a name into the ids it
+  belongs to and adds them here. A query without an author field is
+  unchanged.
+  """
+  @spec with_author_ids(t(), [String.t()]) :: t()
+  def with_author_ids(%__MODULE__{author: nil} = q, _ids), do: q
+
+  def with_author_ids(%__MODULE__{author: ids} = q, extra) when is_list(extra),
+    do: %{q | author: Enum.uniq(ids ++ extra)}
+
   @doc "A feed's id without the marker a reader may have typed, lowercased."
   @spec author_name(binary()) :: binary()
   def author_name(value) when is_binary(value) do

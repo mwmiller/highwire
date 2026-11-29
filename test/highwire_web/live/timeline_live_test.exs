@@ -1223,6 +1223,34 @@ defmodule HighWireWeb.TimelineLiveTest do
     refute html =~ "garden tools"
   end
 
+  test "the author field finds a person by display name", %{conn: conn} do
+    now = System.system_time(:millisecond)
+    alice = "@alice.ed25519"
+
+    post =
+      ssb_msg("%named-author.sha256", alice, now, %{
+        "type" => "post",
+        "text" => "a garden note"
+      })
+
+    {:ok, view, _html} = live(conn, "/")
+
+    notify(
+      view,
+      feed_payload([post]) |> Map.put(:profiles, %{alice => %{name: "Alice Liddell", image: nil}})
+    )
+
+    _html = render_change(view, "search", %{"q" => "author:liddell"})
+    html = wait_for_search_answer(view)
+
+    assert html =~ "a garden note"
+
+    _html = render_change(view, "search", %{"q" => "author:carroll"})
+    html = wait_for_search_answer(view)
+
+    refute html =~ "a garden note"
+  end
+
   test "the channel field narrows the rows on screen", %{conn: conn} do
     now = System.system_time(:millisecond)
 
