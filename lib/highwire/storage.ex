@@ -43,13 +43,7 @@ defmodule HighWire.Storage do
   end
 
   @doc "A byte count as a reader reads it."
-  def format(bytes) when bytes < 1024, do: "#{bytes} B"
-  def format(bytes) when bytes < 1024 * 1024, do: "#{Float.round(bytes / 1024, 1)} KB"
-
-  def format(bytes) when bytes < 1024 * 1024 * 1024,
-    do: "#{Float.round(bytes / (1024 * 1024), 1)} MB"
-
-  def format(bytes), do: "#{Float.round(bytes / (1024 * 1024 * 1024), 1)} GB"
+  def format(bytes), do: HighWire.Human.bytes(bytes)
 
   defp measure(now) do
     home = HighWire.home_dir()
