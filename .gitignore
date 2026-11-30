@@ -32,6 +32,7 @@ highwire-*.tar
 /priv/static/favicon-*.ico
 /priv/static/robots-*.txt
 /priv/static/*.gz
+/priv/static/images/*-[0-9a-f]*.png
 
 # macOS noise.
 .DS_Store
