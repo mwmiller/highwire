@@ -1,10 +1,12 @@
 defmodule HighWireWeb.InviteCopy do
   @moduledoc """
-  The words a pub redemption outcome is shown in.
+  The words an invite outcome is shown in.
 
   `HighWire.SSB.Invite` answers with typed errors rather than strings,
   and two pages show the same outcome — the Network page's join form
   and the first-run welcome page — so the wording lives here once.
+  A malformed code and a room invite are worded here too, because
+  both forms answer them before redeeming anything.
 
   The invite is spent at the pub the moment `use` succeeds, so an
   announce failure reads as joined-but-not-yet-listed rather than as
@@ -17,7 +19,11 @@ defmodule HighWireWeb.InviteCopy do
     do: "Joined #{host}:#{port}. The pub follows this identity and the address is saved."
 
   def notice({:error, :bad_invite}),
-    do: "That invite code is not valid."
+    do: "That is not a valid invite code. It should look like host:port:@key.ed25519~seed."
+
+  def notice({:error, :room_invite}),
+    do:
+      "That is a room invite. HighWire joins pubs; joining a room needs a client that supports rooms."
 
   def notice({:error, :no_identity}),
     do: "No active identity. Switch to one, then join the pub."

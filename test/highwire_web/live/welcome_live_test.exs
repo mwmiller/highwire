@@ -97,6 +97,24 @@ defmodule HighWireWeb.WelcomeLiveTest do
       assert render(view) =~ "host:port:@key.ed25519~seed"
     end
 
+    test "a room invite is named as a room, not refused as malformed" do
+      FirstRun.mark()
+
+      {:ok, view, _html} = live(conn(), "/welcome")
+
+      code =
+        "net:room.example.org:31008~shs:#{Base.encode64(:enacl.randombytes(32))}" <>
+          ":SSB+Room+PSK3TLYC2T86EHQCUHBUHASCASE18JBV24="
+
+      view
+      |> form("form[phx-submit=join-pub]", %{invite: code})
+      |> render_submit()
+
+      assert render(view) =~ "That is a room invite"
+      refute render(view) =~ "That is not a valid invite code"
+      assert FirstRun.pending?()
+    end
+
     test "a well-formed code waits for the service instead of reaching out" do
       FirstRun.mark()
 

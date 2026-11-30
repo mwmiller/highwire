@@ -1363,12 +1363,8 @@ defmodule HighWireWeb.NetworkLive do
   # worded like any other refusal.
   defp redeem_invite(code, socket) do
     case Invite.parse(code) do
-      {:error, :bad_invite} ->
-        {:noreply,
-         assign(socket,
-           invite_notice:
-             "That is not a valid invite code. It should look like host:port:@key.ed25519~seed."
-         )}
+      {:error, reason} ->
+        {:noreply, assign(socket, invite_notice: InviteCopy.notice({:error, reason}))}
 
       {:ok, invite} ->
         parent = self()

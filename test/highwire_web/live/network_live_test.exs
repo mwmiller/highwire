@@ -182,6 +182,23 @@ defmodule HighWireWeb.NetworkLiveTest do
       assert render(view) =~ "host:port:@key.ed25519~seed"
     end
 
+    test "a room invite is named as a room, not refused as malformed", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/network")
+
+      code =
+        "net:room.example.org:31008~shs:#{Base.encode64(:enacl.randombytes(32))}" <>
+          ":SSB+Room+PSK3TLYC2T86EHQCUHBUHASCASE18JBV24="
+
+      view
+      |> form("form[phx-submit=redeem-invite]", %{invite: code})
+      |> render_submit()
+
+      assert render(view) =~ "That is a room invite"
+      assert render(view) =~ "joining a room needs a client that supports rooms"
+      refute render(view) =~ "That is not a valid invite code"
+      refute render(view) =~ "Joining room.example.org"
+    end
+
     test "typing survives the periodic re-render", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/network")
 

@@ -209,6 +209,24 @@ defmodule HighWire.SSB.InviteTest do
       assert {:ok, _invite} = Invite.parse(code)
     end
 
+    test "a room invite is answered as its own case" do
+      room =
+        "net:room.example.org:31008~shs:#{Base.encode64(:enacl.randombytes(32))}" <>
+          ":SSB+Room+PSK3TLYC2T86EHQCUHBUHASCASE18JBV24="
+
+      assert Invite.parse(room) == {:error, :room_invite}
+
+      pub_code =
+        "pub.example.org:8008:@#{Base.encode64(:enacl.randombytes(32))}.ed25519~#{Base.encode64(:enacl.randombytes(32))}"
+
+      assert {:ok, _invite} = Invite.parse(pub_code)
+
+      # The marker alone does not make a room invite: the half before it
+      # still has to be an address, or this is just text that is not one.
+      assert Invite.parse("text mentioning SSB+Room+ mid-sentence") == {:error, :bad_invite}
+      assert Invite.parse("not-an-address:SSB+Room+abc") == {:error, :bad_invite}
+    end
+
     test "malformed codes are rejected" do
       assert Invite.parse("") == {:error, :bad_invite}
       assert Invite.parse("no-tilde-here") == {:error, :bad_invite}

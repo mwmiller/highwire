@@ -10,6 +10,11 @@ defmodule HighWire.SSB.Invite do
   announce into an `conn.json` entry, so the dialer keeps the
   connection alive afterwards without any manual address entry.
 
+  A room invite looks alike but is not one: it is a room's address
+  followed by the room protocol's marker, with no key to redeem. Rooms
+  relay connections between the people in them and keep no feeds, so a
+  room invite is answered as its own case rather than parsed halfway.
+
   Nothing here signs as this identity: the handshake runs under the
   invite's own ephemeral keys — never the identity's, which is what the
   pub checks the invite against — and the two messages go out through
@@ -25,12 +30,16 @@ defmodule HighWire.SSB.Invite do
   require Logger
 
   alias HighWire.Base64
-  alias HighWire.SSB.{Admin, Client, Identities, Network}
+  alias HighWire.SSB.{Admin, Client, Identities, Network, PeerAddress}
   alias HighWire.Timeline
 
   # A dial plus one round-trip to a pub that is busy following back and
   # refreshing its replication set before it answers.
   @timeout 20_000
+
+  # The fixed suffix that turns a room's address into an invite; rooms
+  # issue it in place of a one-time keypair, and it carries no secret.
+  @room_marker ":SSB+Room+"
 
   @type t :: %{
           host: String.t(),
@@ -43,6 +52,7 @@ defmodule HighWire.SSB.Invite do
   @typedoc "Why a redemption failed, in the shape the UI words for a reader."
   @type error ::
           :bad_invite
+          | :room_invite
           | :no_identity
           | {:connect, term()}
           | {:refused, term()}
@@ -55,9 +65,30 @@ defmodule HighWire.SSB.Invite do
   anything that is not one. The code's key and seed are base64 in the
   wild with or without padding, so both spellings decode; the parsed
   `pub_id` is the engine's own display form, whatever the code wrote.
+
+  A room invite (`net:host:port~shs:key:SSB+Room+…`) answers
+  `{:error, :room_invite}`: it names a room, not a pub.
   """
-  @spec parse(binary()) :: {:ok, t()} | {:error, :bad_invite}
+  @spec parse(binary()) :: {:ok, t()} | {:error, :bad_invite | :room_invite}
   def parse(code) when is_binary(code) do
+    if room_invite?(code), do: {:error, :room_invite}, else: parse_pub(code)
+  end
+
+  def parse(_code), do: {:error, :bad_invite}
+
+  # A room invite is a room's address followed by that marker. The
+  # address half is checked so text that merely mentions the marker is
+  # still just a bad invite, not a room.
+  defp room_invite?(code) do
+    with [address, _code] <- String.split(String.trim(code), @room_marker, parts: 2),
+         {:ok, _room} <- PeerAddress.parse(address) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp parse_pub(code) do
     with [addr_part, seed_b64] <- String.split(String.trim(code), "~", parts: 2),
          [host, port_str, key_disp] <- String.split(addr_part, ":"),
          {port, ""} <- Integer.parse(String.trim(port_str)),
@@ -80,8 +111,6 @@ defmodule HighWire.SSB.Invite do
       _ -> {:error, :bad_invite}
     end
   end
-
-  def parse(_code), do: {:error, :bad_invite}
 
   @doc """
   The multiserver address a parsed invite dials as — the same

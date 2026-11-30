@@ -209,12 +209,8 @@ defmodule HighWireWeb.WelcomeLive do
   # on, or reaches, the pub.
   defp join(code, socket) do
     case Invite.parse(code) do
-      {:error, :bad_invite} ->
-        {:noreply,
-         assign(socket,
-           notice:
-             "That is not a valid invite code. It should look like host:port:@key.ed25519~seed."
-         )}
+      {:error, reason} ->
+        {:noreply, assign(socket, notice: InviteCopy.notice({:error, reason}))}
 
       {:ok, invite} ->
         redeem_or_wait(invite, code, socket)
