@@ -232,8 +232,11 @@ defmodule HighWire.SSB.Invite do
   end
 
   # Best effort: a failed kick leaves the pub for the next pass, which
-  # the announce has already queued it for.
+  # the announce has already queued it for. Dialing is parked by
+  # default, so a kick alone would be a no-op — redeeming an invite is
+  # the reader asking to connect, which is exactly when it turns on.
   defp trigger_dialer do
+    _ = Admin.dialer_enable()
     _ = Admin.dialer_trigger()
     :ok
   end

@@ -628,7 +628,7 @@ defmodule HighWire.SSB.Sidecar do
 
   def handle_info({:probe_result, {:attach, port, owner}}, state) do
     Logger.info("sidecar: attached to existing erlbutt on 127.0.0.1:#{port}")
-    ensure_dialer()
+    park_dialer()
 
     # Take ownership when the pidfile names this engine: terminate/2
     # kills state.os_pid, so an attached leftover we spawned earlier is
@@ -685,7 +685,7 @@ defmodule HighWire.SSB.Sidecar do
         case String.trim(line) do
           "HW_SIDECAR_READY" ->
             Logger.info("sidecar: erlbutt ready on 127.0.0.1:#{st.listen_port}")
-            ensure_dialer()
+            park_dialer()
             if st.engine_node, do: connect_engine(st.engine_node)
             %{st | status: :ready, attempts: 0}
 
@@ -944,19 +944,23 @@ defmodule HighWire.SSB.Sidecar do
 
   # -- dialer --------------------------------------------------------------
 
-  # erlbutt ships with the peer dialer off, and neither spawning nor
-  # attaching flips it — without this the engine would gossip only from
-  # its static publish list and drift out of date. Best-effort owner RPC
-  # fired once the engine answers: an upstream build without the admin
-  # dialer API must not crash the sidecar (log at debug instead), and a
-  # slow or wedged engine must not stall the readiness transition.
-  # The one-shot SHS dance lives in HighWire.SSB.Admin, shared with the
-  # Network page's dialer controls.
-  defp ensure_dialer do
+  # Network connectivity is the last thing the client does, never
+  # something a boot starts on its own: erlbutt ships the peer dialer
+  # off, and the persisted setting can still say on (an earlier build
+  # turned it on for every profile). A boot that left it on kept an idle
+  # client dialing its whole conn_db — hundreds of second-long
+  # handshakes for content nobody asked for — so each boot parks it, and
+  # the Network page's dialer switch is the one thing that dials.
+  # Best-effort owner RPC fired once the engine answers: an upstream
+  # build without the admin dialer API must not crash the sidecar (log at
+  # debug instead), and a slow or wedged engine must not stall the
+  # readiness transition. The one-shot SHS dance lives in
+  # HighWire.SSB.Admin, shared with the Network page's dialer controls.
+  defp park_dialer do
     spawn(fn ->
-      case Admin.dialer_enable() do
-        {:ok, _} -> Logger.info("sidecar: peer dialer enabled")
-        other -> Logger.debug("sidecar: dialer enable skipped: #{inspect(other)}")
+      case Admin.dialer_disable() do
+        {:ok, _} -> Logger.info("sidecar: peer dialer parked")
+        other -> Logger.debug("sidecar: dialer disable skipped: #{inspect(other)}")
       end
     end)
   end

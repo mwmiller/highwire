@@ -59,6 +59,10 @@ defmodule HighWire.SSB.EngineTest do
     # network the engine joins.
     :ok = Network.set(:dev)
 
+    # An earlier build turned the peer dialer on for every profile, so a
+    # real overrides file can say so at boot. The sidecar parks it anyway.
+    assert :ok = File.write(Network.path(), "{peer_dialer,true}.\n", [:append])
+
     home = HighWire.home_dir()
 
     on_exit(fn ->
@@ -106,6 +110,14 @@ defmodule HighWire.SSB.EngineTest do
       port = ctx.port
       assert %{"os_pid" => os_pid, "port" => ^port} = read_pidfile(ctx.home)
       assert os_alive?(os_pid)
+    end
+
+    test "the boot parks the peer dialer, whatever the persisted setting says" do
+      # Connectivity is the client's last priority: an idle client dials
+      # nothing, and the Network page's switch is what turns it on.
+      assert wait_until(5_000, fn ->
+               Admin.dialer_status(5_000) == {:ok, %{"enabled" => false}}
+             end) == :ok
     end
 
     test "the boot adopts the engine-minted identity into the registry", ctx do

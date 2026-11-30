@@ -118,8 +118,11 @@ defmodule HighWire.SSB.PeerAddress do
   end
 
   # Best effort: a failed kick leaves the address for the next pass,
-  # which the announce has already queued it for.
+  # which the announce has already queued it for. Dialing is parked by
+  # default, so a kick alone would be a no-op — saving an address is the
+  # reader asking to connect, which is exactly when it turns on.
   defp trigger_dialer do
+    _ = Admin.dialer_enable()
     _ = Admin.dialer_trigger()
     :ok
   end
