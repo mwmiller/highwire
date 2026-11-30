@@ -160,8 +160,11 @@ defmodule HighWire.Timeline do
   # Store-wide contact drain: a completed pass is not repeated on the
   # next reload — only after this long (the per-feed window already
   # carries recent follows; the drain back-fills old follow rows).
-  # 13 — prime, so the drain refresh never lines up with the 11s
-  # network poll or the 7s UI ticks.
+  #
+  # Every recurring period here is a prime number of its unit — seconds,
+  # or minutes at this scale. Unequal primes drift apart, so no two
+  # heartbeats (this one, the 11s network poll, the 7s UI tick, the 127s
+  # reload) keep meeting at the same instant and stacking their work.
   @drain_refresh_ms :timer.minutes(13)
 
   # Contact drain items folded at a time. The pass reads the whole contact
@@ -183,7 +186,10 @@ defmodule HighWire.Timeline do
   # never bumps a thread — so it bounds that staleness and can be long.
   # A dropped tail is not one of them: that recovers on its own event,
   # see @latest_retry_ms.
-  @reload_ms :timer.seconds(120)
+  #
+  # 127 — prime, so the heartbeat never lands with the 11s poll or the
+  # 7s UI tick.
+  @reload_ms :timer.seconds(127)
 
   # How long a legacy tail must be quiet before its pass counts as done.
 
@@ -211,15 +217,26 @@ defmodule HighWire.Timeline do
   # clients publish one message per change, so a handful of clicks reads
   # as one action; the cooloff opens the next line. Spates chain, so a
   # session that keeps clicking never splits just because it outran the
-  # cooloff.
-  @contact_cooloff_ms :timer.minutes(20)
+  # cooloff. 19 — prime, and apart from the event cooloff below.
+  @contact_cooloff_ms :timer.minutes(19)
 
   # Event messages of a type the views cannot name — movieclub/new,
   # chess_move, the long tail — follow the same shape: one client session
   # emits several at once. They collapse into spates on the same cooloff,
   # so a burst reads as one line instead of a wall of "sent a … message"
-  # rows.
-  @other_cooloff_ms :timer.minutes(20)
+  # rows. 23 — prime, and distinct from the contact cooloff, so the two
+  # spates never end at the same moment.
+  @other_cooloff_ms :timer.minutes(23)
+
+  # How long a thread open holds the page for the engine's thread view.
+  # The view is built on first ask: measured at 124ms for a 27-reply
+  # thread on a 3.2k-message window, and 1-8ms once warm. A view slower
+  # than this is not worth the wait when the window already carries the
+  # thread — its replies seat now, and the next open gets the finished
+  # view. A thread the window knows nothing about is different: the view
+  # is the only copy of its replies, so it keeps a longer wait.
+  @thread_view_wait_ms 500
+  @thread_view_wait_unknown_ms 2_000
 
   # One page of a roots-shaped view — a profile's feed, a tab. The engine
   # honors this; the reader bounds itself to it too, whether that is the
@@ -325,7 +342,7 @@ defmodule HighWire.Timeline do
   assembling the same dashboard out of `admin.dialer.status` +
   `admin.peers.connected` (candidate counts and dial history then come
   back as absent/empty — they wait for the upstream `gossip.peers`
-  batch). Polled every 10s by the server; the /network dashboard reads
+  batch). Polled every 11s by the server; the /network dashboard reads
   it synchronously.
   """
   @spec network() :: map() | nil
@@ -596,12 +613,31 @@ defmodule HighWire.Timeline do
         nil
 
       pid ->
-        try do
-          GenServer.call(pid, {:post, key}, 15_000)
-        catch
-          :exit, _ -> nil
+        # The thread is assembled here, in the caller's process. A `get`
+        # per hop up the chain and the engine's thread view can take
+        # seconds on a cold store, and assembling them inside the read
+        # model would hold the feed's reload, every broadcast and every
+        # other page behind one reader's thread.
+        case post_context(pid) do
+          %{} = model ->
+            try do
+              fetch_post(model, key)
+            catch
+              _kind, _reason -> nil
+            end
+
+          _ ->
+            nil
         end
     end
+  end
+
+  # What a thread read needs from the read model at this instant: the
+  # connection, and the settled window its replies are seated from.
+  defp post_context(pid) do
+    GenServer.call(pid, :post_context, 5_000)
+  catch
+    :exit, _ -> nil
   end
 
   @doc """
@@ -1099,8 +1135,12 @@ defmodule HighWire.Timeline do
     {:reply, page, state}
   end
 
+  def handle_call(:post_context, _from, state) do
+    {:reply, post_model(state), state}
+  end
+
   def handle_call({:post, key}, _from, state) do
-    {:reply, fetch_post(state, key), state}
+    {:reply, fetch_post(post_model(state), key), state}
   end
 
   def handle_call({:add_blob, bytes}, _from, state) do
@@ -1858,10 +1898,22 @@ defmodule HighWire.Timeline do
 
   # -- post viewer ---------------------------------------------------------
 
-  # The viewer's data: the root (a private-capable get first — the
-  # window only holds the boxed form of private messages) plus every
-  # reply. A URL may point at a reply whose root is elsewhere; one level
-  # of `content.root` resolution lands on the thread root.
+  # The slice of the read model a thread is assembled from, off the
+  # GenServer's own state so the reads can run beside it.
+  defp post_model(state) do
+    %{
+      client: Map.get(state, :client),
+      acc: Map.get(state, :acc, []),
+      pending: Map.get(state, :pending, %{}),
+      messages: Map.get(state, :messages, empty_payload())
+    }
+  end
+
+  # The viewer's data: the root (read from the window when it holds it
+  # unboxed, and from the engine's unboxing `get` otherwise — the window
+  # only holds the boxed form of private messages) plus every reply. A
+  # URL may point at a reply whose root is elsewhere; one level of
+  # `content.root` resolution lands on the thread root.
   defp fetch_post(state, key) do
     window = post_window(state)
 
@@ -1951,8 +2003,21 @@ defmodule HighWire.Timeline do
     end
   end
 
+  # The window first: a message it already holds unboxed is the message,
+  # and a remote `get` for it is a round trip for nothing. Only a message
+  # the window lacks — or holds boxed, as a private one arrives — needs
+  # the engine's unboxing `get`.
   defp fetch_msg(state, window, key) do
-    get_msg(state.client, key) || Enum.find(window, &(&1["key"] == key))
+    case Enum.find(window, &(&1["key"] == key)) do
+      %{"value" => %{"content" => content}} = held when is_map(content) ->
+        held
+
+      nil ->
+        get_msg(state.client, key)
+
+      boxed ->
+        get_msg(state.client, key) || boxed
+    end
   end
 
   # `known` is what opening this page already fetched — the message the
@@ -1978,12 +2043,20 @@ defmodule HighWire.Timeline do
   # count as one; the fallback window never holds it. A repeated key is the
   # same message, not another reply.
   defp thread_replies(client, window, root_key) do
-    case fetch_thread(client, root_key) do
+    local = window_replies(window, root_key)
+
+    # A thread the window already holds one end of is seated from the
+    # window if the engine's view is slow; one it holds nothing of waits
+    # for the view instead of drawing a root with no answers.
+    known? = local != [] or Enum.any?(window, &(&1["key"] == root_key))
+    budget = if known?, do: @thread_view_wait_ms, else: @thread_view_wait_unknown_ms
+
+    case fetch_thread(client, root_key, budget) do
       list when is_list(list) and list != [] ->
         Enum.reject(list, &(&1["key"] == root_key))
 
       _ ->
-        window_replies(window, root_key)
+        local
     end
   end
 
@@ -2061,7 +2134,7 @@ defmodule HighWire.Timeline do
   # transport error so the caller falls back to the window; [] is a real
   # "no replies here" that may just mean the backlinks view is still
   # building, which is also when the window knows more.
-  defp fetch_thread(client, root_key) do
+  defp fetch_thread(client, root_key, budget) do
     if is_pid(client) and Process.alive?(client) do
       case Client.stream(
              client,
@@ -2069,7 +2142,7 @@ defmodule HighWire.Timeline do
              [%{"dest" => root_key}],
              self()
            ) do
-        {:ok, ref} -> drain_thread(ref, [])
+        {:ok, ref} -> drain_thread(ref, [], deadline(budget))
         _ -> nil
       end
     else
@@ -2079,16 +2152,21 @@ defmodule HighWire.Timeline do
     _, _ -> nil
   end
 
-  defp drain_thread(ref, acc) do
+  # The budget is for the whole read, not each frame: an engine that
+  # dribbles items without ever closing the stream would otherwise hold
+  # the page for the budget per message.
+  defp drain_thread(ref, acc, deadline) do
     receive do
       {Client, ^ref, {:item, %{"sync" => true}}} -> Enum.reverse(acc)
-      {Client, ^ref, {:item, msg}} -> drain_thread(ref, [msg | acc])
+      {Client, ^ref, {:item, msg}} -> drain_thread(ref, [msg | acc], deadline)
       {Client, ^ref, :done} -> Enum.reverse(acc)
       {Client, ^ref, {:error, _}} -> nil
     after
-      8_000 -> Enum.reverse(acc)
+      max(deadline - System.monotonic_time(:millisecond), 0) -> Enum.reverse(acc)
     end
   end
+
+  defp deadline(budget), do: System.monotonic_time(:millisecond) + budget
 
   # Hops from a message up to the thread root: 0 for a reply to the root,
   # one per fork answering another reply. A parent the window never carried
@@ -2715,7 +2793,8 @@ defmodule HighWire.Timeline do
         %{state | suggestions: fresh}
       end
 
-    {:noreply, schedule_network(state, 11_003)}
+    # 11 — prime seconds, so the poll never lines up with the 7s tick.
+    {:noreply, schedule_network(state, 11_000)}
   end
 
   def handle_info({:network, _stale}, state), do: {:noreply, state}

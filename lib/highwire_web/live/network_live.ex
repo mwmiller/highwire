@@ -26,8 +26,8 @@ defmodule HighWireWeb.NetworkLive do
   the same gossip pulse the rail badge breathes by.
 
   Read paths come from `HighWire.Timeline` (the shared client polls
-  `gossip.peers` + `admin.peers.known` every 10s while a tab is
-  active; this view refreshes every 5s). Write paths — the profile
+  `gossip.peers` + `admin.peers.known` every 11s while a tab is
+  active; this view refreshes every 7s). Write paths — the profile
   switch and the dialer controls — go through `HighWire.SSB.Sidecar`
   and `HighWire.SSB.Admin` respectively; both answer asynchronously
   and surface their outcome in a status line.

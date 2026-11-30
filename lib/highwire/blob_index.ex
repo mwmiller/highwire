@@ -29,7 +29,9 @@ defmodule HighWire.BlobIndex do
   @chunk 500
   @pause 25
   @workers 4
-  @rescan 10 * 60 * 1000
+  # 11 — prime minutes, so a rescan never lands with the 7-minute or
+  # 13-minute heartbeats; the sweep is the heaviest periodic read here.
+  @rescan :timer.minutes(11)
 
   @ref ~r/&[A-Za-z0-9+\/]{43}={0,2}\.sha256/
   @image ~r/!\[[^\]]*\]\([^)]*\)/

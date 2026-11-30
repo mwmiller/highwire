@@ -55,6 +55,7 @@ defmodule HighWireWeb.PostLive do
        like_error: nil,
        mention_suggestions: [],
        relationships: %{},
+       thread_sig: nil,
        blob_rev: 0
      )}
   end
@@ -89,9 +90,18 @@ defmodule HighWireWeb.PostLive do
         self_id: Map.get(payload, :self_id, socket.assigns.self_id)
       )
 
-    # Re-read the thread so a reply or like we just published appears
-    # without a navigation — fetch_post scans the in-memory window.
-    {:noreply, reload(socket)}
+    # A broadcast that leaves this conversation alone is the feed moving:
+    # re-reading the thread for it costs a `get` and a thread stream on
+    # every reload, which is what made a busy network feel like a slow
+    # page. Only a change the page would draw re-reads it.
+    if thread_sig(payload, socket.assigns.root, socket.assigns.replies) ==
+         socket.assigns.thread_sig do
+      {:noreply, socket}
+    else
+      # Re-read the thread so a reply or like we just published appears
+      # without a navigation — fetch_post scans the in-memory window.
+      {:noreply, reload(socket)}
+    end
   end
 
   # The reply runs beside the view, so the thread keeps rendering while
@@ -172,6 +182,7 @@ defmodule HighWireWeb.PostLive do
       my_likes: Map.get(payload, :my_likes, []),
       self_id: Map.get(payload, :self_id),
       relationships: relationships,
+      thread_sig: thread_sig(payload, root, replies),
       blob_rev: Map.get(payload, :blob_rev, 0)
     )
     |> request_missing_profiles()
@@ -208,6 +219,52 @@ defmodule HighWireWeb.PostLive do
   end
 
   defp standing(relationships, id), do: Map.get(relationships, id)
+
+  # What a payload says about this thread: the messages the page draws,
+  # the likes on them, and the reader's standing with the people in it.
+  # A broadcast that leaves all of this as it was only moved the feed.
+  defp thread_sig(payload, root, replies) do
+    keys = thread_keys(root, replies)
+    root_key = if is_map(root), do: root["key"]
+    window = Map.get(payload, :messages, [])
+
+    messages =
+      for msg <- window,
+          is_binary(msg["key"]),
+          MapSet.member?(keys, msg["key"]) or answers_thread?(msg, keys, root_key),
+          do: {msg["key"], ts(msg)}
+
+    mine = MapSet.to_list(keys)
+    likes = Map.take(Map.get(payload, :like_counts, %{}), mine)
+
+    likers =
+      Map.new(Map.take(Map.get(payload, :likes_by, %{}), mine), fn {key, ids} ->
+        {key, if(is_list(ids), do: Enum.sort(ids), else: ids)}
+      end)
+
+    my_likes = Enum.filter(Map.get(payload, :my_likes, []), &MapSet.member?(keys, &1))
+    follows = Enum.filter(Map.get(payload, :follows, []), &MapSet.member?(keys, &1))
+    blocked = Enum.filter(Map.get(payload, :blocked, []), &MapSet.member?(keys, &1))
+
+    {Enum.sort(messages), likes, likers, Enum.sort(my_likes), Enum.sort(follows),
+     Enum.sort(blocked)}
+  end
+
+  defp thread_keys(root, replies) do
+    [if(is_map(root), do: root["key"]) | Enum.map(replies, & &1["key"])]
+    |> Enum.filter(&is_binary/1)
+    |> MapSet.new()
+  end
+
+  # A message belongs to the thread when it answers the root, names it as
+  # its fork, or answers a message already on the page — the shapes a
+  # reply arrives in, whether or not the page has seated it yet.
+  defp answers_thread?(msg, keys, root_key) do
+    c = content(msg)
+
+    (is_binary(root_key) and (c["root"] == root_key or c["fork"] == root_key)) or
+      (is_binary(c["root"]) and MapSet.member?(keys, c["root"]))
+  end
 
   # The message the reader asked for carries the hook that brings it into
   # view, so the landing stays with the element: the browser scrolls when

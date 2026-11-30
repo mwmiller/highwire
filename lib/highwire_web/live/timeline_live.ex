@@ -100,7 +100,7 @@ defmodule HighWireWeb.TimelineLive do
     if connected?(socket) do
       Phoenix.PubSub.subscribe(HighWire.PubSub, Timeline.topic())
       Timeline.set_activity(self(), true)
-      Process.send_after(self(), :index_tick, 4_000)
+      Process.send_after(self(), :index_tick, 5_000)
     end
 
     {status, payload} = Timeline.snapshot()
@@ -739,11 +739,12 @@ defmodule HighWireWeb.TimelineLive do
     Mentions.candidates(q, follows ++ Map.keys(profiles), &Ident.display_name(&1, profiles))
   end
 
-  # Deliberately not stored or cancelled: one ETS lookup every 4s is
+  # Deliberately not stored or cancelled: one ETS lookup every 5s is
   # cheaper than the bookkeeping, and the chip should stay fresh even
-  # while another tab is in front.
+  # while another tab is in front. 5 — prime, so it never lands with the
+  # 7s network tick; the read is a local cache check, not engine work.
   defp schedule_index_tick(socket) do
-    Process.send_after(self(), :index_tick, 4_000)
+    Process.send_after(self(), :index_tick, 5_000)
     socket
   end
 
