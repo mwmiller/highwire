@@ -539,6 +539,166 @@ defmodule HighWireWeb.TimelineLiveTest do
       assert pos(html, eve) < pos(html, dave)
     end
 
+    test "a reply the roots view previews is not drawn again beside it", %{conn: conn} do
+      now = 1_700_000_000_000
+
+      # One conversation, arriving two ways: the roots view heads a thread
+      # at the unfollow and previews the answer, while the window feed
+      # leaves that answer standing alone — nothing hangs a conversation
+      # from a contact. Both name the same message, so the tab draws one
+      # row rather than the answer twice.
+      unfollow =
+        ssb_msg("%unfollow-maya.sha256", "@peter:.ed25519", now, %{
+          "type" => "contact",
+          "contact" => "@maya:.ed25519",
+          "following" => false
+        })
+
+      answer =
+        ssb_msg("%answer.sha256", "@alice:.ed25519", now + 1_000, %{
+          "type" => "post",
+          "text" => "that seems harsh",
+          "root" => "%unfollow-maya.sha256",
+          "branch" => "%unfollow-maya.sha256"
+        })
+
+      payload = feed_payload([unfollow, answer], self_id: "@me:.ed25519")
+
+      contact =
+        Enum.find(
+          payload.feed,
+          &(&1.kind == :contact and &1.msg["key"] == unfollow["key"])
+        )
+
+      head = %{
+        contact
+        | kind: :thread,
+          root_key: unfollow["key"],
+          rooted?: true,
+          replies: 1,
+          recent: [answer]
+      }
+
+      # The window's own answer: the contact row and the reply standing
+      # alone beside it, which is how this conversation reached the tab.
+      window = HighWire.Timeline.build_feed([unfollow, answer], "@me:.ed25519", %{})
+
+      {:ok, view, _html} = live(conn, "/")
+      _html = notify(view, %{payload | feed: [head | window]})
+      feed = view |> element("#feed-column") |> render()
+
+      # One row: the unfollow, how many answered it, and the answer's words.
+      assert length(Regex.scan(~r/id="row-/, feed)) == 1
+      assert feed =~ "unfollowed"
+      assert feed =~ "one reply"
+      assert feed =~ "that seems harsh"
+    end
+
+    test "a reply folded into a follow change still shows in Participating", %{conn: conn} do
+      now = 1_700_000_000_000
+      me = "@me:.ed25519"
+
+      # The window leaves my answer under Peter's unfollow standing alone,
+      # and the collapse folds it onto the contact row. That row is a
+      # contact row now, so the tab that keeps what the reader is part of
+      # has to keep it too — the answer is theirs, and dropping the row
+      # with the contact would drop their own words from the tab.
+      unfollow =
+        ssb_msg("%unfollow-maya.sha256", "@peter:.ed25519", now, %{
+          "type" => "contact",
+          "contact" => "@maya:.ed25519",
+          "following" => false
+        })
+
+      answer =
+        ssb_msg("%answer.sha256", me, now + 1_000, %{
+          "type" => "post",
+          "text" => "that seems harsh",
+          "root" => "%unfollow-maya.sha256",
+          "branch" => "%unfollow-maya.sha256"
+        })
+
+      payload = feed_payload([unfollow, answer], self_id: me)
+
+      contact =
+        Enum.find(
+          payload.feed,
+          &(&1.kind == :contact and &1.msg["key"] == unfollow["key"])
+        )
+
+      # The roots view heads a thread at the unfollow and previews the
+      # answer, without knowing who wrote it.
+      head = %{
+        contact
+        | kind: :thread,
+          root_key: unfollow["key"],
+          rooted?: true,
+          replies: 1,
+          recent: [answer]
+      }
+
+      window = HighWire.Timeline.build_feed([unfollow, answer], me, %{})
+
+      {:ok, view, _html} = live(conn, "/")
+      _ = notify(view, %{payload | feed: [head | window]})
+
+      html = render_click(view, "view", %{"v" => "participating"})
+      assert html =~ "unfollowed"
+      assert html =~ "one reply"
+      assert html =~ "that seems harsh"
+    end
+
+    test "a reply folded into a follow change still shows in Mentions", %{conn: conn} do
+      now = 1_700_000_000_000
+      me = "@me:.ed25519"
+
+      # Someone answered Peter's unfollow and named the reader in the same
+      # breath. The reply rides on the contact row in Public, so the tab
+      # that collects mentions has to find it there rather than lose the
+      # row with the contact it is drawn on.
+      unfollow =
+        ssb_msg("%unfollow-maya.sha256", "@peter:.ed25519", now, %{
+          "type" => "contact",
+          "contact" => "@maya:.ed25519",
+          "following" => false
+        })
+
+      answer =
+        ssb_msg("%answer.sha256", "@peter:.ed25519", now + 1_000, %{
+          "type" => "post",
+          "text" => "you too " <> me,
+          "root" => "%unfollow-maya.sha256",
+          "branch" => "%unfollow-maya.sha256"
+        })
+
+      payload = feed_payload([unfollow, answer], self_id: me)
+
+      contact =
+        Enum.find(
+          payload.feed,
+          &(&1.kind == :contact and &1.msg["key"] == unfollow["key"])
+        )
+
+      head = %{
+        contact
+        | kind: :thread,
+          root_key: unfollow["key"],
+          rooted?: true,
+          replies: 1,
+          recent: [answer]
+      }
+
+      window = HighWire.Timeline.build_feed([unfollow, answer], me, %{})
+
+      {:ok, view, _html} = live(conn, "/")
+      _ = notify(view, %{payload | feed: [head | window]})
+
+      html = render_click(view, "view", %{"v" => "mentions"})
+      assert html =~ "unfollowed"
+      assert html =~ "one reply"
+      assert html =~ "you too"
+    end
+
     test "a cooled-off spate keeps its own line beside the live one", %{conn: conn} do
       now = 1_700_000_000_000
 

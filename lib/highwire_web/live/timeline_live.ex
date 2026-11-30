@@ -946,9 +946,12 @@ defmodule HighWireWeb.TimelineLive do
     self_id = socket.assigns.self_id
     blocked = MapSet.new(Map.get(socket.assigns, :blocked, []))
 
+    feed = socket.assigns.feed
+    anchors = anchored_keys(feed)
+
     {fresh_contacts, fresh_rows} =
-      socket.assigns.feed
-      |> Enum.filter(&contributes?(view, &1, self_id))
+      feed
+      |> Enum.filter(&contributes?(view, &1, self_id, anchors))
       |> Enum.reject(&blocked_author?(&1, blocked))
       |> Enum.split_with(&(&1.kind == :contact))
 
@@ -1100,22 +1103,40 @@ defmodule HighWireWeb.TimelineLive do
       |> Map.new(fn msg -> {msg["key"], msg} end)
       |> Map.merge(Map.new(rows, fn row -> {row.msg["key"], row.msg} end))
 
+    # A contact row's anchor message, with the row it belongs to: a reply
+    # to that anchor is the same conversation, not a row of its own beside
+    # it, and the engine's roots view heads a thread there while the window
+    # feed seats the reply alone.
+    contact_anchors =
+      for %{kind: :contact} = row <- rows, into: %{} do
+        {row.msg["key"], contact_uid(row)}
+      end
+
     # The heads the rows themselves name. A walk over the window may only
     # move a row onto one of these; anything else would invent a head the
-    # feed never drew a row for.
+    # feed never drew a row for. A contact row names no head, so it claims
+    # the message it stands on: a reply under that anchor belongs to it.
     claimed =
-      MapSet.new(rows, fn
-        %{kind: :contact} = row -> contact_uid(row)
+      rows
+      |> Enum.map(fn
+        %{kind: :contact} = row -> row.msg["key"]
         row -> Map.get(row, :root_key)
       end)
+      |> Enum.filter(&is_binary/1)
+      |> MapSet.new()
 
     rows
     |> Enum.group_by(fn
       %{kind: :contact} = row ->
-        contact_uid(row)
+        {:contact, contact_uid(row)}
 
       row ->
-        {:thread, thread_row_id(row, by_key, claimed)}
+        id = thread_row_id(row, by_key, claimed)
+
+        case Map.get(contact_anchors, id) do
+          nil -> {:thread, id}
+          uid -> {:contact, uid}
+        end
     end)
     |> Enum.map(fn {_id, group} -> merge_thread(group) end)
     |> Enum.sort_by(& &1.activity, :desc)
@@ -1132,24 +1153,42 @@ defmodule HighWireWeb.TimelineLive do
   defp thread_row_id(row, by_key, claimed) do
     root = Map.get(row, :root_key)
     walk = Timeline.thread_root(row.msg, by_key)
+    parent = Timeline.parent_key(row.msg)
 
     cond do
-      is_binary(walk) and MapSet.member?(claimed, walk) -> walk
-      is_binary(root) -> root
-      is_binary(walk) -> walk
-      true -> row_uid(row)
+      is_binary(walk) and MapSet.member?(claimed, walk) ->
+        walk
+
+      is_binary(root) ->
+        root
+
+      # The feed leaves a reply to a contact, an about or a vote standing
+      # alone — nothing hangs a conversation from those — while the engine's
+      # roots view heads a thread at that same message and previews the
+      # reply. The parent is claimed by none of the rows? Then the reply is
+      # its own row. Claimed by one? It is that row's reply drawn twice, and
+      # the two are one conversation.
+      is_binary(parent) and MapSet.member?(claimed, parent) ->
+        parent
+
+      true ->
+        walk || row_uid(row)
     end
   end
 
   defp merge_thread([row]), do: row
 
   defp merge_thread(rows) do
-    # The row that names the head is the one to draw: it carries the message
-    # at the top of the thread, and the others are its replies seen alone.
+    # The contact row is the one to draw when the conversation it anchors
+    # has replies: it names the change, and for a spate everyone it touched,
+    # while the rollup and previews ride along. Otherwise the row that names
+    # the head is drawn: it carries the message at the top of the thread, and
+    # the others are its replies seen alone.
     base =
-      Enum.max_by(rows, fn row ->
-        {Map.get(row, :rooted?, false), Map.get(row, :replies) || 0, row.activity}
-      end)
+      Enum.find(rows, &(&1.kind == :contact)) ||
+        Enum.max_by(rows, fn row ->
+          {Map.get(row, :rooted?, false), Map.get(row, :replies) || 0, row.activity}
+        end)
 
     # Every row here is the same conversation, so what any of them knew is
     # true of the one row: the highest count, the raised activity, the
@@ -1177,7 +1216,7 @@ defmodule HighWireWeb.TimelineLive do
   # a skewed claim would preview as newest, and an old claim that just
   # arrived would preview as older than a reply that arrived before it.
   defp merge_recent(base, rows) do
-    own = for row <- rows, is_map(row.msg), row.msg["key"] != base.msg["key"], do: row.msg
+    own = for row <- rows, row.msg["key"] != base.msg["key"], do: row.msg
 
     (Enum.flat_map(rows, &Map.get(&1, :recent, [])) ++ own)
     |> Enum.uniq_by(& &1["key"])
@@ -1284,10 +1323,34 @@ defmodule HighWireWeb.TimelineLive do
   # conversation the reader is in arrives as a head row that carries no
   # sign of them plus the replies that do, and the collapsed row is scoped
   # once, after. Contact rows and the rest are scoped as before.
-  defp contributes?(:participating, %{kind: kind}, _self_id) when kind in [:thread, :post],
+  defp contributes?(:participating, %{kind: kind}, _self_id, _anchors)
+       when kind in [:thread, :post],
+       do: true
+
+  defp contributes?(:mentions, %{kind: kind}, _self_id, _anchors) when kind in [:thread, :post],
     do: true
 
-  defp contributes?(view, row, self_id), do: in_scope?(view, row, self_id)
+  # A contact row earns its way into those two views only as the anchor of
+  # a row they keep: the collapse draws a reply to a follow change on the
+  # contact row, and scoping the contact out before the fold would take
+  # the reply with it. The merged row is scoped once, after.
+  defp contributes?(view, %{kind: :contact} = row, _self_id, anchors)
+       when view in [:participating, :mentions],
+       do: MapSet.member?(anchors, row.msg["key"])
+
+  defp contributes?(view, row, self_id, _anchors), do: in_scope?(view, row, self_id)
+
+  # The messages this window hangs conversations from: a row names its head
+  # in root_key, and a reply drawn alone names its parent. A contact row
+  # whose message is here is one of those anchors.
+  defp anchored_keys(feed) do
+    for %{kind: kind} = row <- feed,
+        kind in [:thread, :post],
+        key <- [Map.get(row, :root_key), Timeline.parent_key(row.msg)],
+        is_binary(key),
+        into: MapSet.new(),
+        do: key
+  end
 
   defp in_scope?(:public, row, _self_id), do: row.kind in [:thread, :post, :contact, :other]
   defp in_scope?(:private, _row, _self_id), do: false
@@ -2042,6 +2105,47 @@ defmodule HighWireWeb.TimelineLive do
 
   attr :row, :map, required: true
   attr :ctx, :map, required: true
+
+  # The replies under a row, newest last so the thread reads downward. A
+  # preview is a reply in its own right, so it opens that reply and not the
+  # row it previews: the post view lands on the message it was opened with.
+  defp reply_previews(assigns) do
+    assigns = assign(assigns, :recent, Map.get(assigns.row, :recent, []))
+
+    ~H"""
+    <div :if={@recent != []} class="mt-2 space-y-1.5 border-l border-edge pl-3">
+      <.link
+        :for={reply <- Enum.reverse(@recent)}
+        navigate={post_href(reply["key"])}
+        class="flex items-baseline gap-2"
+      >
+        <Avatar.avatar
+          id={author_of(reply)}
+          size={16}
+          image={image_of(author_of(reply), @ctx.profiles)}
+          rev={@ctx.rev}
+          class="self-center"
+        />
+        <span class="shrink-0 text-xs font-medium text-muted">
+          {Ident.display_name(author_of(reply), @ctx)}
+        </span>
+        <Relationship.badge standing={standing(@ctx, author_of(reply))} />
+        <span class="min-w-0 truncate text-xs text-sub">
+          <span :if={parent = reply_parent_name(reply, @ctx)} class="text-faint">
+            ↳ {parent}:
+          </span>
+          {snippet(reply, @ctx)}
+        </span>
+        <span class="ml-auto shrink-0 text-[11px] text-faint">
+          <.age ts={ts(reply)} />
+        </span>
+      </.link>
+    </div>
+    """
+  end
+
+  attr :row, :map, required: true
+  attr :ctx, :map, required: true
   attr :arrived, :map, default: MapSet.new(), doc: "row uids lighting up this wave"
 
   defp post_row(assigns) do
@@ -2160,37 +2264,7 @@ defmodule HighWireWeb.TimelineLive do
           </div>
         </div>
 
-        <%!-- A preview is a reply in its own right, so it opens that
-        reply and not the row it previews: the post view lands on the
-        message it was opened with. --%>
-        <div :if={@row.recent != []} class="mt-2 space-y-1.5 border-l border-edge pl-3">
-          <.link
-            :for={reply <- Enum.reverse(@row.recent)}
-            navigate={post_href(reply["key"])}
-            class="flex items-baseline gap-2"
-          >
-            <Avatar.avatar
-              id={author_of(reply)}
-              size={16}
-              image={image_of(author_of(reply), @ctx.profiles)}
-              rev={@ctx.rev}
-              class="self-center"
-            />
-            <span class="shrink-0 text-xs font-medium text-muted">
-              {Ident.display_name(author_of(reply), @ctx)}
-            </span>
-            <Relationship.badge standing={standing(@ctx, author_of(reply))} />
-            <span class="min-w-0 truncate text-xs text-sub">
-              <span :if={parent = reply_parent_name(reply, @ctx)} class="text-faint">
-                ↳ {parent}:
-              </span>
-              {snippet(reply, @ctx)}
-            </span>
-            <span class="ml-auto shrink-0 text-[11px] text-faint">
-              <.age ts={ts(reply)} />
-            </span>
-          </.link>
-        </div>
+        <.reply_previews row={@row} ctx={@ctx} />
 
         <p
           :if={@row.kind == :thread and not @row.rooted?}
@@ -2288,64 +2362,70 @@ defmodule HighWireWeb.TimelineLive do
       |> assign(:expanded?, expanded?)
 
     ~H"""
-    <div class="flex items-center gap-3 px-4 py-2.5 text-sm text-sub hover:bg-panel">
-      <div class="w-10 shrink-0">
-        <Avatar.face id={@author} profiles={@ctx} rev={@ctx.rev} size={24} />
-      </div>
-      <%!-- A div, not a p: each chip carries the avatar component's
+    <div class="px-4 py-2.5 text-sm text-sub hover:bg-panel">
+      <div class="flex items-center gap-3">
+        <div class="w-10 shrink-0">
+          <Avatar.face id={@author} profiles={@ctx} rev={@ctx.rev} size={24} />
+        </div>
+        <%!-- A div, not a p: each chip carries the avatar component's
       own div, and a div inside a p makes the HTML parser close the p —
       which flattened the chips into siblings of this row and pushed
       the timestamp off the page. --%>
-      <div class="min-w-0 flex-1">
-        <.link
-          :if={href = profile_href(@author)}
-          navigate={href}
-          class="text-ink hover:underline"
-        >
-          {Ident.display_name(@author, @ctx)}
-        </.link>
-        <span :if={profile_href(@author) == nil} class="text-ink">
-          {Ident.display_name(@author, @ctx)}
-        </span>
-        <Relationship.badge standing={standing(@ctx, @author)} class="ml-1 align-middle" />
-        {@verb}
-        <span class="ml-1 inline-flex flex-wrap items-center gap-x-3 gap-y-1 align-middle">
-          <span :for={fid <- @shown} class="inline-flex items-center gap-1.5">
-            <.link
-              navigate={profile_href(fid)}
-              class="inline-flex items-center gap-1.5 hover:opacity-80"
-            >
-              <Avatar.avatar
-                id={fid}
-                size={16}
-                image={image_of(fid, @ctx.profiles)}
-                rev={@ctx.rev}
-              />
-              <span class="text-ink hover:underline">{Ident.display_name(fid, @ctx)}</span>
-            </.link>
-            <Relationship.badge standing={standing(@ctx, fid)} />
+        <div class="min-w-0 flex-1">
+          <.link
+            :if={href = profile_href(@author)}
+            navigate={href}
+            class="text-ink hover:underline"
+          >
+            {Ident.display_name(@author, @ctx)}
+          </.link>
+          <span :if={profile_href(@author) == nil} class="text-ink">
+            {Ident.display_name(@author, @ctx)}
           </span>
-          <button
-            :if={length(@people) > length(@shown)}
-            type="button"
-            phx-click="expand"
-            phx-value-key={@row.msg["key"]}
-            class="text-accent hover:underline"
-          >
-            and {CountWords.more(length(@people) - length(@shown))}
-          </button>
-          <button
-            :if={@expanded? and length(@people) > 3}
-            type="button"
-            phx-click="expand"
-            phx-value-key={@row.msg["key"]}
-            class="text-accent hover:underline"
-          >
-            show less
-          </button>
-        </span>
+          <Relationship.badge standing={standing(@ctx, @author)} class="ml-1 align-middle" />
+          {@verb}
+          <span class="ml-1 inline-flex flex-wrap items-center gap-x-3 gap-y-1 align-middle">
+            <span :for={fid <- @shown} class="inline-flex items-center gap-1.5">
+              <.link
+                navigate={profile_href(fid)}
+                class="inline-flex items-center gap-1.5 hover:opacity-80"
+              >
+                <Avatar.avatar
+                  id={fid}
+                  size={16}
+                  image={image_of(fid, @ctx.profiles)}
+                  rev={@ctx.rev}
+                />
+                <span class="text-ink hover:underline">{Ident.display_name(fid, @ctx)}</span>
+              </.link>
+              <Relationship.badge standing={standing(@ctx, fid)} />
+            </span>
+            <button
+              :if={length(@people) > length(@shown)}
+              type="button"
+              phx-click="expand"
+              phx-value-key={@row.msg["key"]}
+              class="text-accent hover:underline"
+            >
+              and {CountWords.more(length(@people) - length(@shown))}
+            </button>
+            <button
+              :if={@expanded? and length(@people) > 3}
+              type="button"
+              phx-click="expand"
+              phx-value-key={@row.msg["key"]}
+              class="text-accent hover:underline"
+            >
+              show less
+            </button>
+          </span>
+          <span :if={Map.get(@row, :replies, 0) > 0} class="ml-1 text-xs text-dim">
+            {Timeline.reply_summary(Map.get(@row, :replies, 0))}
+          </span>
+        </div>
+        <span class="ml-auto shrink-0 text-xs text-faint"><.age ts={ts(@row.msg)} /></span>
       </div>
-      <span class="ml-auto shrink-0 text-xs text-faint"><.age ts={ts(@row.msg)} /></span>
+      <.reply_previews row={@row} ctx={@ctx} />
     </div>
     """
   end
@@ -2581,8 +2661,11 @@ defmodule HighWireWeb.TimelineLive do
 
   # Participating (Patchwork's tab): threads we have posted into — our
   # root or our reply. The Timeline already marks that as row.self?;
-  # contact and other activity rows are not threads, so they stay out.
+  # other activity rows are not threads, so they stay out. A contact row is
+  # the one the collapse creates: our reply to a follow change is drawn on
+  # it, so it carries our part and has to stay.
   defp participating?(%{kind: kind} = row) when kind in [:thread, :post], do: row.self?
+  defp participating?(%{kind: :contact} = row), do: Map.get(row, :self?, false)
   defp participating?(_row), do: false
 
   # Mentions: the Timeline marks each row when any message in the thread
@@ -2591,6 +2674,10 @@ defmodule HighWireWeb.TimelineLive do
   defp mention_match?(%{kind: kind} = row) when kind in [:thread, :post] do
     Map.get(row, :mentioned?, false)
   end
+
+  # A contact row a mentioning reply folded onto carries that reply, and
+  # the mention with it.
+  defp mention_match?(%{kind: :contact} = row), do: Map.get(row, :mentioned?, false)
 
   defp mention_match?(_row), do: false
 

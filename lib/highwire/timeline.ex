@@ -4962,7 +4962,8 @@ defmodule HighWire.Timeline do
   # from clients that pin `root` to the message being answered instead of
   # the thread's head, so `root` is the fallback. `fork` names the head
   # itself and is handled before this — it is never a parent.
-  defp parent_key(msg) do
+  @doc false
+  def parent_key(msg) do
     c = content(msg)
 
     branches =
