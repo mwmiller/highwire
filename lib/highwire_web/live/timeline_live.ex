@@ -1686,7 +1686,7 @@ defmodule HighWireWeb.TimelineLive do
                 <p class="font-medium text-paper">Narrow a search</p>
                 <ul class="mt-2 space-y-1">
                   <li>
-                    <code class="font-mono text-dim">author:@name</code>
+                    <code class="font-mono text-dim">author:~name</code>
                     or <code class="font-mono text-dim">from:name</code>
                     — one person's posts
                   </li>
@@ -1930,7 +1930,7 @@ defmodule HighWireWeb.TimelineLive do
                 id="search-syntax-hint"
                 class="pt-1 text-xs text-faint"
               >
-                Add <code class="font-mono text-dim">author:@name</code>
+                Add <code class="font-mono text-dim">author:~name</code>
                 to search one person's posts, or <code class="font-mono text-dim">channel:#tag</code>
                 to search one channel.
               </p>

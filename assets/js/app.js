@@ -925,9 +925,10 @@ let Mentions = {
     const name = opt.dataset.name || id
 
     // The draft takes markdown with the sigil inside the brackets —
-    // [@Name](@id) / [~Name](@id) — so the rendered mention reads
-    // @Name or ~Name, wholly linked to the identity view.
-    const mention = "[" + t.sigil + this.escapeMd(name) + "](" + id + ") "
+    // [~Name](@id) — so the rendered mention reads ~Name, wholly linked
+    // to the identity view. `~` is how people are named here, whichever
+    // sigil opened the popup.
+    const mention = "[~" + this.escapeMd(name) + "](" + id + ") "
 
     spliceDraft(this, this.el, t.start, t.end, mention)
     this.close()

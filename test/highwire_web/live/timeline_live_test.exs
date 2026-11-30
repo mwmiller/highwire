@@ -1578,7 +1578,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
     assert html =~ ~s(id="search-filters")
     assert html =~ "Narrow a search"
-    assert html =~ "author:@name"
+    assert html =~ "author:~name"
     assert html =~ "channel:#tag"
   end
 
