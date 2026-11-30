@@ -120,9 +120,15 @@ defmodule HighWire.SearchQuery do
 
   defp author_ok?(nil, _author), do: true
 
+  # The author field is folded on its way in (`author_name/1` strips the
+  # marker and lowercases what is left), and `with_author_ids/2` adds the
+  # ids a name resolved to as the store spells them. A feed id is a key,
+  # so its case is part of it and the two sides need folding here as
+  # well: folding only the post's author is why a name never found its
+  # own posts.
   defp author_ok?(ids, author) when is_binary(author) do
     downcased = String.downcase(author)
-    Enum.any?(ids, &String.contains?(downcased, &1))
+    Enum.any?(ids, &String.contains?(downcased, String.downcase(&1)))
   end
 
   defp author_ok?(_ids, _author), do: false

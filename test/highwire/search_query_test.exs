@@ -25,6 +25,17 @@ defmodule HighWire.SearchQueryTest do
     refute match?("author:alice", "@bob.ed25519", "")
   end
 
+  test "a name resolved to ids matches whatever case the key carries" do
+    # A feed id is a key: the id a name resolves to arrives as the store
+    # spells it, so both sides have to be folded before the fragment
+    # test. Folding only the post's author found the name and none of
+    # its posts.
+    query = SearchQuery.parse("author:alice") |> SearchQuery.with_author_ids(["@AlC9.ed25519"])
+
+    assert SearchQuery.match?(query, "@AlC9.ed25519", "", nil)
+    refute SearchQuery.match?(query, "@BlC9.ed25519", "", nil)
+  end
+
   test "the last author: wins" do
     assert match?("author:bob author:alice", "@alice.ed25519", "")
     refute match?("author:bob author:alice", "@bob.ed25519", "")
