@@ -18,6 +18,7 @@ defmodule HighWireWeb.ImportLive do
 
   use HighWireWeb, :live_view
 
+  alias HighWire.Human
   alias HighWire.SSB.{Import, Sidecar}
   alias HighWireWeb.Components.Shell
 
@@ -96,7 +97,7 @@ defmodule HighWireWeb.ImportLive do
                 <dt class="shrink-0 text-dim">History</dt>
                 <dd class="text-right text-paper">
                   {if is_integer(@info[:log_size]),
-                    do: "#{human_size(@info[:log_size])} of messages",
+                    do: "#{Human.bytes(@info[:log_size])} of messages",
                     else: "identity only, no history log found"}
                 </dd>
               </div>
@@ -130,24 +131,58 @@ defmodule HighWireWeb.ImportLive do
               </p>
             </div>
 
+            <%!-- Both meters count work already on disk: the staging copy's
+            bytes while the log is rewritten, then the converter's own dots
+            against the records staged. Nothing here advances on a timer. --%>
+            <div :if={is_integer(@staged_percent)} class="space-y-1.5">
+              <div class="flex items-baseline justify-between gap-4 text-sm">
+                <span class="text-dim">Preparing the log</span>
+                <span class="font-mono text-paper">
+                  {Human.bytes(@staged)} of {Human.bytes(@info[:log_size])}
+                </span>
+              </div>
+              <div class="h-1.5 overflow-hidden rounded-full bg-active">
+                <div
+                  class="h-full rounded-full bg-accent"
+                  style={"width: #{@staged_percent}%"}
+                >
+                </div>
+              </div>
+            </div>
+
+            <div :if={is_integer(@percent)} class="space-y-1.5">
+              <div class="flex items-baseline justify-between gap-4 text-sm">
+                <span class="text-dim">Converted</span>
+                <span class="font-mono text-paper">
+                  {commas(@read)} of {commas(@total)} messages
+                </span>
+              </div>
+              <div class="h-1.5 overflow-hidden rounded-full bg-active">
+                <div class="h-full rounded-full bg-accent" style={"width: #{@percent}%"}></div>
+              </div>
+            </div>
+
             <dl class="divide-y divide-edge-soft rounded-lg border border-edge bg-panel px-4 text-sm">
               <div class="flex items-baseline justify-between gap-4 py-2.5">
                 <dt class="shrink-0 text-dim">Elapsed</dt>
-                <dd class="text-right font-mono text-paper">{elapsed(@info)}</dd>
+                <dd class="text-right font-mono text-paper">{@elapsed}</dd>
               </div>
               <div
                 :if={is_integer(@info[:log_size])}
                 class="flex items-baseline justify-between gap-4 py-2.5"
               >
                 <dt class="shrink-0 text-dim">Converting</dt>
-                <dd class="text-right text-paper">{human_size(@info[:log_size])}</dd>
+                <dd class="text-right text-paper">{Human.bytes(@info[:log_size])}</dd>
               </div>
-              <div class="flex items-baseline justify-between gap-4 py-2.5">
+              <div
+                :if={is_nil(@percent)}
+                class="flex items-baseline justify-between gap-4 py-2.5"
+              >
                 <dt class="shrink-0 text-dim">Read so far</dt>
                 <dd class="text-right text-paper">
                   {cond do
                     @info[:counts] -> "#{commas(@info[:counts].messages)} messages"
-                    @info[:dots] -> "≈ #{commas(est_messages(@info[:dots]))} messages"
+                    @dots > 0 -> "≈ #{commas(est_messages(@dots))} messages"
                     true -> "starting…"
                   end}
                 </dd>
@@ -157,6 +192,14 @@ defmodule HighWireWeb.ImportLive do
                 <dd class="text-right text-paper">{commas(@info[:counts].feeds)}</dd>
               </div>
             </dl>
+
+            <p
+              :if={@dots > 0}
+              class="break-all font-mono text-xs leading-relaxed text-faint"
+              title="One dot per 5,000 messages read"
+            >
+              {@dots_trail}
+            </p>
 
             <p :if={@info[:tail]} class="break-all font-mono text-xs text-faint">
               {@info[:tail]}
@@ -221,14 +264,17 @@ defmodule HighWireWeb.ImportLive do
 
     cond do
       status in @import_states ->
-        socket
-        |> assign(mode: status, info: Sidecar.import_info() || %{})
+        info = Sidecar.import_info() || %{}
+        socket |> assign(mode: status, info: info) |> assign(progress(status, info))
 
       status == :disabled ->
-        assign(socket, mode: :disabled, info: %{})
+        socket |> assign(mode: :disabled, info: %{}) |> assign(progress(status, %{}))
 
       true ->
-        socket |> assign(mode: :gone, info: %{}) |> redirect(to: "/")
+        socket
+        |> assign(mode: :gone, info: %{})
+        |> assign(progress(status, %{}))
+        |> redirect(to: "/")
     end
   end
 
@@ -247,23 +293,72 @@ defmodule HighWireWeb.ImportLive do
     end)
   end
 
-  defp elapsed(%{started_at: started}) when is_integer(started) do
-    seconds = max(System.system_time(:second) - started, 0)
-    "#{div(seconds, 60)}m #{rem(seconds, 60)}s"
+  # The clock is an assign, not a function of `info`: LiveView only
+  # re-sends a dynamic part when its assigns change, and `started_at`
+  # never does — reading the clock inside the template left it frozen at
+  # whatever it said when the page mounted.
+  defp elapsed_text(%{started_at: started}) when is_integer(started) do
+    Human.duration(System.system_time(:second) - started)
   end
 
-  defp elapsed(_info), do: "not yet"
+  defp elapsed_text(_info), do: "not yet"
 
   defp est_messages(dots) when is_integer(dots), do: max(dots - 1, 0) * @dot_size
 
-  defp human_size(bytes) when is_integer(bytes) do
-    cond do
-      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 1)} GB"
-      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 1)} MB"
-      bytes >= 1_024 -> "#{div(bytes, 1_024)} KB"
-      true -> "#{bytes} B"
-    end
+  @doc false
+  # The two meters on the progress face, from facts only: the staging
+  # copy's current size against the old log it is rewriting, then the
+  # converter's dot count against the exact number of records staged.
+  # `read` is nil when neither number exists yet, and `percent` is nil
+  # while the denominator is unknown — an empty meter would be a lie.
+  def progress(:importing, info) do
+    dots = info[:dots] || 0
+    total = info[:total]
+    staged = Import.staged_size()
+    read = read(info, dots, total)
+
+    %{
+      dots: dots,
+      dots_trail: String.duplicate(".", dots),
+      elapsed: elapsed_text(info),
+      total: total,
+      read: read,
+      percent: percent(read, total),
+      staged: staged,
+      staged_percent: staging_percent(staged, info[:log_size], total, dots)
+    }
   end
+
+  def progress(_status, _info) do
+    %{
+      dots: 0,
+      dots_trail: "",
+      elapsed: "not yet",
+      total: nil,
+      read: nil,
+      percent: nil,
+      staged: nil,
+      staged_percent: nil
+    }
+  end
+
+  defp read(%{counts: %{messages: messages}}, _dots, _total), do: messages
+  defp read(_info, dots, total) when is_integer(total), do: min(est_messages(dots), total)
+  defp read(_info, dots, _total) when dots > 0, do: est_messages(dots)
+  defp read(_info, _dots, _total), do: nil
+
+  defp percent(read, total) when is_integer(read) and is_integer(total) and total > 0,
+    do: min(div(read * 100, total), 100)
+
+  defp percent(_read, _total), do: nil
+
+  # Only before the converter has said anything: a staging copy left
+  # behind by a failed rewrite must not read as progress.
+  defp staging_percent(staged, log_size, nil, 0)
+       when is_integer(staged) and is_integer(log_size) and log_size > 0,
+       do: min(div(staged * 100, log_size), 100)
+
+  defp staging_percent(_staged, _log_size, _total, _dots), do: nil
 
   # 1234567 → "1,234,567", without leaning on a number library.
   defp commas(n) when is_integer(n) and n >= 0 do

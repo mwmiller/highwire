@@ -89,6 +89,34 @@ defmodule HighWireWeb.ImportLiveTest do
       refute html =~ "Import it"
     end
 
+    test "progress measures converted records against the records staged" do
+      html =
+        render_face(:importing, %{started_at: System.system_time(:second), dots: 3, total: 20_000})
+
+      assert html =~ "Converted"
+      assert html =~ "10,000 of 20,000 messages"
+      assert html =~ "width: 50%"
+      # the converter's own dots, one per 5,000 messages
+      assert html =~ "One dot per 5,000 messages read"
+      assert html =~ String.duplicate(".", 3)
+      refute html =~ "≈"
+    end
+
+    test "progress measures the staged copy against the old log" do
+      dir = Path.join(HighWire.home_dir(), "import-log")
+      path = Path.join(dir, "log.offset.tmp")
+      File.mkdir_p!(dir)
+      File.write!(path, String.duplicate("x", 2_097_152))
+      on_exit(fn -> File.rm_rf(dir) end)
+
+      html =
+        render_face(:importing, %{started_at: System.system_time(:second), log_size: 4_194_304})
+
+      assert html =~ "Preparing the log"
+      assert html =~ "2.0 MB of 4.0 MB"
+      assert html =~ "width: 50%"
+    end
+
     test "progress prefers the converter's own counts" do
       html =
         render_face(:importing, %{
@@ -196,6 +224,20 @@ defmodule HighWireWeb.ImportLiveTest do
       assert render(view) =~ "Try again"
     end
 
+    test "the clock advances while the converter works" do
+      started = System.system_time(:second) - 60
+
+      start_supervised!({FakeSidecar, status: :importing, info: %{started_at: started, dots: 0}})
+
+      {:ok, view, html} = live(conn(), "/import")
+      assert html =~ "1m"
+
+      # The tick is what carries a new value to the page: without it the
+      # clock would stay at mount time, which is what a frozen page looks
+      # like next to bars that do move.
+      assert_poll(view, "1m 1s")
+    end
+
     test "the offer is not waiting when the import is already over" do
       assert {:error, {:redirect, %{to: "/"}}} = live(conn(), "/import")
     end
@@ -207,12 +249,14 @@ defmodule HighWireWeb.ImportLiveTest do
   # through refresh/3, which mount calls — the assigns below are exactly
   # what it would assign.
   defp render_face(mode, info) do
-    assigns = %{
-      __changed__: nil,
-      page_title: "Import",
-      mode: mode,
-      info: info
-    }
+    assigns =
+      %{
+        __changed__: nil,
+        page_title: "Import",
+        mode: mode,
+        info: info
+      }
+      |> Map.merge(ImportLive.progress(mode, info))
 
     ImportLive.render(assigns) |> Phoenix.LiveViewTest.rendered_to_string()
   end

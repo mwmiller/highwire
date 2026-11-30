@@ -579,7 +579,9 @@ defmodule HighWire.SSB.Sidecar do
   def handle_info({:log_staged, {:ok, staged, records}}, state) do
     Logger.info("sidecar: prepared #{records} records from the JS log")
     {:reply, _reply, state} = do_import(state, staged)
-    {:noreply, state}
+    # The exact number of records the converter will read: the progress
+    # page's denominator, so its bar is a count rather than a guess.
+    {:noreply, %{state | import: Map.put(state.import || %{}, :total, records)}}
   end
 
   def handle_info({:log_staged, {:error, reason}}, state) do
@@ -1299,13 +1301,16 @@ defmodule HighWire.SSB.Sidecar do
          %{
            state
            | status: :importing,
-             import: %{
-               staged: true,
-               dots: 0,
-               tail: "",
-               done?: false,
-               started_at: System.system_time(:second)
-             }
+             # The detected store's facts stay: the page reports the log's
+             # size while the copy is made and the identity at the end.
+             import:
+               Map.merge(state.import || %{}, %{
+                 staged: true,
+                 dots: 0,
+                 tail: "",
+                 done?: false,
+                 started_at: System.system_time(:second)
+               })
          }}
     end
   end

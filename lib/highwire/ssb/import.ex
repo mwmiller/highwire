@@ -270,6 +270,24 @@ defmodule HighWire.SSB.Import do
     end
   end
 
+  @doc """
+  How much of the clean copy is on disk so far, or nil when there is
+  none. The page reports the staging step with it: the byte count only
+  moves when the rewrite has actually written those bytes.
+  """
+  @spec staged_size() :: non_neg_integer() | nil
+  def staged_size do
+    dir = Path.join(HighWire.home_dir(), @staged_dir)
+
+    ["log.offset.tmp", "log.offset"]
+    |> Enum.find_value(fn name ->
+      case File.stat(Path.join(dir, name)) do
+        {:ok, %File.Stat{size: size}} -> size
+        _ -> nil
+      end
+    end)
+  end
+
   @doc "Drop the staged log; the store holds the result now."
   @spec cleanup_staged() :: :ok
   def cleanup_staged do
