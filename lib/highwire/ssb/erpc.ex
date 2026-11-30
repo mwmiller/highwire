@@ -63,10 +63,15 @@ defmodule HighWire.SSB.Erpc do
   def call(name, args, timeout \\ 5_000)
 
   def call(name, args, timeout) do
-    case Sidecar.engine_node() do
-      nil -> {:error, :no_engine}
-      node -> erpc_call(node, name, args, timeout)
-    end
+    :telemetry.span([:highwire, :engine, :call], %{method: Enum.join(name, ".")}, fn ->
+      result =
+        case Sidecar.engine_node() do
+          nil -> {:error, :no_engine}
+          node -> erpc_call(node, name, args, timeout)
+        end
+
+      {result, %{result: result_tag(result)}}
+    end)
   catch
     # The sidecar went away between naming its node and this call — a
     # GenServer call to a process that just died. There is no engine to
@@ -122,4 +127,12 @@ defmodule HighWire.SSB.Erpc do
   def from_ejson(list) when is_list(list), do: Enum.map(list, &from_ejson/1)
   def from_ejson(:null), do: nil
   def from_ejson(other), do: other
+
+  # A bounded set of outcomes, so the dashboard's tag list stays a list of
+  # outcomes rather than of reasons.
+  defp result_tag({:ok, _}), do: :ok
+  defp result_tag({:error, :no_engine}), do: :no_engine
+  defp result_tag({:error, :unknown_method}), do: :unknown_method
+  defp result_tag({:error, :builtin}), do: :builtin
+  defp result_tag({:error, _}), do: :error
 end

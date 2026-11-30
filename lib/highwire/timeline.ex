@@ -551,20 +551,22 @@ defmodule HighWire.Timeline do
           | {:error, :offline | :timeout | :failed}
   def feed(view, resume \\ nil)
       when view in [:public, :private, :participating, :profile, :mentions] do
-    case Process.whereis(__MODULE__) do
-      nil ->
-        {:error, :offline}
+    span([:highwire, :timeline, :feed], %{view: view}, fn ->
+      case Process.whereis(__MODULE__) do
+        nil ->
+          {:error, :offline}
 
-      pid ->
-        try do
-          case GenServer.call(pid, {:feed, view, resume}, 15_000) do
-            {:error, _reason} = error -> error
-            page -> {:ok, page}
+        pid ->
+          try do
+            case GenServer.call(pid, {:feed, view, resume}, 15_000) do
+              {:error, _reason} = error -> error
+              page -> {:ok, page}
+            end
+          catch
+            :exit, _ -> {:error, :timeout}
           end
-        catch
-          :exit, _ -> {:error, :timeout}
-        end
-    end
+      end
+    end)
   end
 
   defp empty_page, do: %{rows: [], resume: nil, more: false}
@@ -807,18 +809,34 @@ defmodule HighWire.Timeline do
   """
   @spec publish_content(map()) :: {:ok, binary() | nil} | {:error, term()}
   def publish_content(content) do
-    case Process.whereis(__MODULE__) do
-      nil ->
-        {:error, :offline}
+    span([:highwire, :timeline, :publish], %{}, fn ->
+      case Process.whereis(__MODULE__) do
+        nil ->
+          {:error, :offline}
 
-      pid ->
-        try do
-          GenServer.call(pid, {:publish_content, content}, 12_000)
-        catch
-          :exit, _ -> {:error, :offline}
-        end
-    end
+        pid ->
+          try do
+            GenServer.call(pid, {:publish_content, content}, 12_000)
+          catch
+            :exit, _ -> {:error, :offline}
+          end
+      end
+    end)
   end
+
+  # The two waits a reader feels. The event carries the outcome, not the
+  # reason, so the dashboard's tag list stays a short list.
+  defp span(event, meta, fun) do
+    :telemetry.span(event, meta, fn ->
+      result = fun.()
+      {result, %{result: outcome(result)}}
+    end)
+  end
+
+  defp outcome({:ok, _}), do: :ok
+  defp outcome({:error, :offline}), do: :offline
+  defp outcome({:error, :timeout}), do: :timeout
+  defp outcome({:error, _}), do: :failed
 
   # A private message is boxed here rather than by the engine: the
   # recipient list is all a box needs, and the app already holds the

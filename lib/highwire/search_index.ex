@@ -55,6 +55,7 @@ defmodule HighWire.SearchIndex do
 
   @table :highwire_search
   @status :highwire_search_status
+  @searches {__MODULE__, :searches}
 
   @max_hits 200
   @page 5_000
@@ -88,6 +89,18 @@ defmodule HighWire.SearchIndex do
 
   @doc "The most hits one query keeps; a result list that reaches it says so."
   def max_hits, do: @max_hits
+
+  @doc """
+  How many queries this index has answered since this start, for the
+  dashboard. A counter rather than a process call: query tasks bump it
+  from wherever they run, and a reader never queued behind the crawl.
+  """
+  def searches do
+    case counter() do
+      nil -> 0
+      ref -> :counters.get(ref, 1)
+    end
+  end
 
   @doc """
   Search whole-store index for q (async). Sends
@@ -136,11 +149,18 @@ defmodule HighWire.SearchIndex do
   # folds more than the ASCII `:caseless` would. The words stay as typed
   # — downcasing them first would lose `İstanbul`.
   defp query(%SearchQuery{} = want) do
-    :dets.foldl(&collect(&1, &2, want), :gb_sets.empty(), @table)
-    |> :gb_sets.to_list()
-    |> Enum.reverse()
-    |> Enum.map(fn {ts, key, author, text} ->
-      %{key: key, author: author, text: text, ts: ts}
+    :telemetry.span([:highwire, :search, :query], %{}, fn ->
+      count_search()
+
+      hits =
+        :dets.foldl(&collect(&1, &2, want), :gb_sets.empty(), @table)
+        |> :gb_sets.to_list()
+        |> Enum.reverse()
+        |> Enum.map(fn {ts, key, author, text} ->
+          %{key: key, author: author, text: text, ts: ts}
+        end)
+
+      {hits, %{}}
     end)
   rescue
     e ->
@@ -157,6 +177,15 @@ defmodule HighWire.SearchIndex do
 
       []
   end
+
+  defp count_search do
+    case counter() do
+      nil -> :ok
+      ref -> :counters.add(ref, 1, 1)
+    end
+  end
+
+  defp counter, do: :persistent_term.get(@searches, nil)
 
   # The query as the log can say it without the compiled patterns.
   defp search_key(%SearchQuery{} = want), do: {want.author, want.channel, want.words}
@@ -335,6 +364,7 @@ defmodule HighWire.SearchIndex do
     }
 
     ensure_status_table()
+    :persistent_term.put(@searches, :counters.new(1, [:atomics]))
 
     case open_dets(path) do
       :ok ->

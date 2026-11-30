@@ -1,4 +1,17 @@
 defmodule HighWireWeb.Telemetry do
+  @moduledoc """
+  The figures the Phoenix dashboard reports.
+
+  The default Phoenix set — every endpoint request, every route, every
+  VM queue — says more about the framework than about this app. What
+  matters here is what HighWire spends its time on: publishing to the
+  engine, loading a feed page, folding the search index, and the engine
+  calls in between. Each span is emitted where the app already waits, so
+  a slow number on the dashboard names the step the reader felt.
+
+  Endpoint timings and memory already have their own LiveDashboard pages.
+  """
+
   use Supervisor
   import Telemetry.Metrics
 
@@ -21,20 +34,30 @@ defmodule HighWireWeb.Telemetry do
 
   def metrics do
     [
-      # Phoenix Metrics
-      summary("phoenix.endpoint.stop.duration",
-        unit: {:native, :millisecond}
+      # What a reader waits for, all on one tab.
+      summary("highwire.timeline.publish.duration",
+        unit: {:native, :millisecond},
+        tags: [:result],
+        description: "Time for the engine to accept a published message.",
+        reporter_options: [nav: "HighWire"]
       ),
-      summary("phoenix.router_dispatch.stop.duration",
-        tags: [:route],
-        unit: {:native, :millisecond}
+      summary("highwire.timeline.feed.duration",
+        unit: {:native, :millisecond},
+        tags: [:view, :result],
+        description: "Time to load one page of a timeline view.",
+        reporter_options: [nav: "HighWire"]
       ),
-
-      # VM Metrics
-      summary("vm.memory.total", unit: {:byte, :kilobyte}),
-      summary("vm.total_run_queue_lengths.total"),
-      summary("vm.total_run_queue_lengths.cpu"),
-      summary("vm.total_run_queue_lengths.io")
+      summary("highwire.search.query.duration",
+        unit: {:native, :millisecond},
+        description: "Time to fold the whole search index for one query.",
+        reporter_options: [nav: "HighWire"]
+      ),
+      summary("highwire.engine.call.duration",
+        unit: {:native, :millisecond},
+        tags: [:method, :result],
+        description: "Time for one engine plugin call over distribution.",
+        reporter_options: [nav: "HighWire"]
+      )
     ]
   end
 
