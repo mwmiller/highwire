@@ -657,6 +657,41 @@ defmodule HighWire.TimelineTest do
              ]
     end
 
+    test "a contact row's anchor states the direction the collapse kept" do
+      now = 1_700_000_000_000
+
+      cases = [
+        {"%f1.sha256", now, %{"following" => true}, :followed, %{"following" => true}},
+        {"%u1.sha256", now + 1_000, %{"following" => false}, :unfollowed,
+         %{"following" => false}},
+        {"%b1.sha256", now + 2_000, %{"blocking" => true, "following" => false}, :blocked,
+         %{"blocking" => true}},
+        {"%ub1.sha256", now + 3_000, %{"blocking" => false}, :unblocked, %{"blocking" => false}}
+      ]
+
+      rows =
+        cases
+        |> Enum.map(fn {key, ts, flags, _action, _direction} ->
+          msg(
+            "@alice",
+            key,
+            ts,
+            Map.merge(%{"type" => "contact", "contact" => "@peer.ed25519"}, flags)
+          )
+        end)
+        |> Timeline.build_feed("@me", %{})
+
+      # The anchor carries no text, so a reply threading under the row
+      # draws its direction from here. A block that also retracted the
+      # follow still reads "blocked": the block is the relationship the
+      # sentence names.
+      for {key, _ts, _flags, action, direction} <- cases do
+        row = Enum.find(rows, &(&1.msg["key"] == key))
+        assert row.contact_action == action
+        assert Map.take(row.msg["value"]["content"], ~w(following blocking)) == direction
+      end
+    end
+
     test "a contact row bundles a spate; a cooloff opens the next line" do
       then = :timer.hours(24) * 365 * 3
 
@@ -3150,6 +3185,19 @@ defmodule HighWire.TimelineTest do
       # root view — the feed row's own click target — gains the forks;
       # the stranger's thread never leaks in
       assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%f=.sha256", "%s=.sha256"]
+    end
+
+    test "a silent thread view seats the window instead of holding the page" do
+      # The engine can take seconds to answer a thread view — or never
+      # close the stream at all. A thread the window already carries must
+      # open on the window's replies instead of waiting the old 8s out.
+      client = start_supervised!({GhostClient, nil})
+
+      {us, post} = :timer.tc(fn -> post_call(client, "%r=.sha256") end)
+
+      assert post.root["key"] == "%r=.sha256"
+      assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%f=.sha256", "%s=.sha256"]
+      assert us < 2_000_000
     end
 
     test "a message the path names is the page's focus" do

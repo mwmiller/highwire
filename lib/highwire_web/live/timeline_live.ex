@@ -2175,6 +2175,7 @@ defmodule HighWireWeb.TimelineLive do
         )
       )
       |> assign(:edit_note, edit_note(assigns.row, assigns.ctx))
+      |> assign(:body_line, body_line(assigns.row.msg, assigns.ctx))
       |> assign(:expanded?, MapSet.member?(assigns.ctx.expanded, assigns.row.msg["key"]))
 
     ~H"""
@@ -2234,6 +2235,12 @@ defmodule HighWireWeb.TimelineLive do
         >
           {raw(@body_html)}
         </div>
+
+        <%!-- A message with no body still said something: a thread whose
+        head is a follow or a block (someone answered it) would otherwise
+        open on a blank line. The post page's message_line says the same
+        sentence. --%>
+        <p :if={@body_line} class="mt-1 text-sm italic text-sub">{@body_line}</p>
 
         <%!-- Rendered hidden: whether a body actually overflows four lines
         depends on width and markdown, which the server cannot know. The
@@ -2914,6 +2921,12 @@ defmodule HighWireWeb.TimelineLive do
 
   defp open_key(%{msg: msg}), do: msg["key"]
   defp open_key(_row), do: nil
+
+  # The sentence a message with no text of its own writes in the row's
+  # body — nil when it has text and the markdown says it instead.
+  defp body_line(msg, ctx) do
+    if text(msg) == "", do: MessageText.describe(msg, ctx)
+  end
 
   # The message a row's heart votes on: the thread root for threads
   # (counts aggregate the whole thread), the message itself otherwise.

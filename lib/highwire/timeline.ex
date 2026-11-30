@@ -4678,17 +4678,32 @@ defmodule HighWire.Timeline do
   # rather than the envelope itself, which carried a signature and chain
   # fields no view reads and cost most of a kilobyte per row over the
   # node's whole contact history.
-  defp row_msg(%{key: key, anchor_ts: ts, author: author, contacts: contacts}) do
+  defp row_msg(%{key: key, anchor_ts: ts, author: author, contacts: contacts} = row) do
     %{
       "key" => key,
       "timestamp" => ts,
       "value" => %{
         "author" => author,
         "timestamp" => ts,
-        "content" => %{"type" => "contact", "contact" => List.first(contacts)}
+        "content" =>
+          %{"type" => "contact", "contact" => List.first(contacts)}
+          |> Map.merge(direction_fields(row.action))
       }
     }
   end
+
+  # The direction the collapse kept, written back into the message the row
+  # stands for. The row's sentence reads its verb from the message, and
+  # the payload merges these anchors into the window, so a reply that
+  # threads under one renders the anchor's own words: without the
+  # direction the row has no verb and reads "edited their contact list
+  # for" — naming no change at all. One clause per action `collapse_contacts`
+  # can hold; a block names the block whatever else the edit retracts,
+  # the same order `contact_verb/1` reads.
+  defp direction_fields(:blocked), do: %{"blocking" => true}
+  defp direction_fields(:unblocked), do: %{"blocking" => false}
+  defp direction_fields(:followed), do: %{"following" => true}
+  defp direction_fields(:unfollowed), do: %{"following" => false}
 
   # One collapsed spate as a feed row. Kept apart from the fold so a
   # stored collapse can be rendered into the payload without re-reading

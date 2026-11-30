@@ -539,6 +539,53 @@ defmodule HighWireWeb.TimelineLiveTest do
       assert pos(html, eve) < pos(html, dave)
     end
 
+    test "a reply seated under a follow change names the change", %{conn: conn} do
+      now = 1_700_000_000_000
+
+      # A contact edit's own row is grouped with the other contact edits,
+      # but a reply to it can head a thread row of its own: the payload
+      # merges each collapsed row's anchor message into the window, and a
+      # reply that threaded under that key hangs its row on the anchor.
+      # The row draws that message, which carries no text — so it has to
+      # carry the direction too, or the row names no change at all.
+      unfollow =
+        ssb_msg("%unfollow-maya.sha256", "@peter:.ed25519", now, %{
+          "type" => "contact",
+          "contact" => "@maya:.ed25519",
+          "following" => false
+        })
+
+      answer =
+        ssb_msg("%answer.sha256", "@alice:.ed25519", now + 1_000, %{
+          "type" => "post",
+          "text" => "that seems harsh",
+          "root" => "%unfollow-maya.sha256",
+          "branch" => "%unfollow-maya.sha256"
+        })
+
+      payload = feed_payload([unfollow, answer], self_id: "@me:.ed25519")
+
+      contact =
+        Enum.find(
+          payload.feed,
+          &(&1.kind == :contact and &1.msg["key"] == unfollow["key"])
+        )
+
+      # The anchor is the row's own message, not the raw edit: the
+      # collapse keeps the direction, and the message it stands for
+      # states it.
+      assert contact.msg["value"]["content"]["following"] == false
+
+      row = %{contact | kind: :thread, root_key: unfollow["key"], replies: 1, recent: [answer]}
+
+      {:ok, view, _html} = live(conn, "/")
+      html = notify(view, %{payload | feed: [row]})
+
+      assert html =~ ~s(data-key="%unfollow-maya.sha256")
+      assert html =~ "unfollowed"
+      assert html =~ "that seems harsh"
+    end
+
     test "a reply the roots view previews is not drawn again beside it", %{conn: conn} do
       now = 1_700_000_000_000
 
