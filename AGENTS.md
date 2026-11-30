@@ -48,9 +48,10 @@
 
 ## Product direction
 
-- **The dashboard stays in every build.** Phoenix LiveDashboard is part of
-  the app at `/dashboard`, with its request logger in the endpoint. Do not
-  gate it to `:dev`, drop it from a release, or propose either.
+- **The dashboard stays in every build.** LiveDashboard is part of the app
+  at `/dashboard`, themed as HighWire's own. It runs without the Request
+  Logger page, so the endpoint does not install that plug. Do not gate it to
+  `:dev`, drop it from a release, or propose either.
 
 - **There is no Following feed.** The timeline reads Public, Private,
   Participating, Profile and Mentions. A feed of only the people you follow

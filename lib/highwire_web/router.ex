@@ -69,6 +69,9 @@ defmodule HighWireWeb.Router do
     pipe_through :browser
 
     live_dashboard "/dashboard",
-      metrics: HighWireWeb.Telemetry
+      metrics: HighWireWeb.Telemetry,
+      on_mount: [{HighWireWeb.DashboardTheme, :theme}],
+      additional_pages: [highwire: HighWireWeb.DashboardLive],
+      request_logger: false
   end
 end
