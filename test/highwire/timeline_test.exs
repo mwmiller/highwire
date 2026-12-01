@@ -2738,6 +2738,45 @@ defmodule HighWire.TimelineTest do
       assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256"]
     end
 
+    test "a walk that reaches a message naming no parent is resolved" do
+      # The head of a thread names no parent, which is the walk's natural
+      # end — not a hop that could not be read.
+      [root, reply | _] = fork_window()
+      {:ok, client} = ThreadClient.start([root, reply])
+      st = %{client: client, messages: %{messages: [root, reply]}}
+
+      {:reply, post, _st} =
+        Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
+
+      assert post.root["key"] == "%r=.sha256"
+      assert post.complete
+    end
+
+    test "a walk that cannot read a parent does not pass for the thread head" do
+      # Opening a page at a reply walks up to the thread's head. A parent
+      # the engine will not answer cuts the walk short, and the reply the
+      # path named must not then be drawn as a thread of its own.
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      orphan =
+        msg("@c=.ed25519", "%orphan=.sha256", 9_000, %{
+          "type" => "post",
+          "text" => "answer to a message I cannot read",
+          "root" => "%r=.sha256",
+          "branch" => "%missing=.sha256"
+        })
+
+      # The thread view answers in full, so only the walk is unfinished.
+      {:ok, client} = ThreadClient.start([root, orphan])
+      st = %{client: client, messages: %{messages: [root, orphan]}}
+
+      {:reply, post, _st} =
+        Timeline.handle_call({:post, "%orphan=.sha256"}, {self(), make_ref()}, st)
+
+      assert post.root["key"] == "%orphan=.sha256"
+      refute post.complete
+    end
+
     test "a row and its thread page count the same replies" do
       # The roots rollup counts only what the engine's thread view seated;
       # the window also carries a fork the page renders. The row must show

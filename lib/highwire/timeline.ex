@@ -1932,14 +1932,17 @@ defmodule HighWire.Timeline do
         nil
 
       named ->
-        root = resolve_root(state, window, key, named)
+        {root, resolved?} = resolve_root(state, window, key, named)
         {replies, complete?} = post_replies(state, window, root["key"], [named, root])
 
         %{
           root: root,
           replies: replies,
           focus: thread_focus(root, replies, named),
-          complete: complete?
+          # A root the walk could not reach is the best answer this read
+          # has, not a statement about the thread: a viewer with a thread
+          # already drawn keeps it rather than rebase on a shorter walk.
+          complete: complete? and resolved?
         }
     end
   end
@@ -2002,19 +2005,25 @@ defmodule HighWire.Timeline do
   # acyclic chain from doing it either — each step can be a remote `get`,
   # so an unbounded chain is an unbounded fan-out of remote calls on
   # every open.
+  # Answers `{root, resolved?}`. `resolved?` is false only when the walk
+  # stopped because a parent could not be read — not when it reached a
+  # message that names no parent, which is what a real thread head does.
+  # The two cases are otherwise the same answer, and a reader sees the
+  # difference: a walk cut short draws the message the path named as its
+  # own thread, which is the wrong thread root by every other read.
   defp resolve_thread_root(state, window, key, msg, seen, depth) do
     parent = parent_key(msg)
 
     if depth > 0 and is_binary(parent) and parent != key and not MapSet.member?(seen, parent) do
       case fetch_msg(state, window, parent) do
         nil ->
-          msg
+          {msg, false}
 
         up ->
           resolve_thread_root(state, window, parent, up, MapSet.put(seen, parent), depth - 1)
       end
     else
-      msg
+      {msg, true}
     end
   end
 
