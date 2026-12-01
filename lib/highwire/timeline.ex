@@ -2088,6 +2088,12 @@ defmodule HighWire.Timeline do
       {:ok, list} when list != [] ->
         {Enum.reject(list, &(&1["key"] == root_key)), true}
 
+      # An answer with nothing in it is still an answer: a thread with no
+      # replies has none to seat. Only the window's own replies are worth
+      # waiting on, and a later read can fill those in.
+      {:ok, []} when local == [] ->
+        {[], true}
+
       _ ->
         {local, false}
     end

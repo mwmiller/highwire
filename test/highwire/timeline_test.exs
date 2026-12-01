@@ -2777,6 +2777,21 @@ defmodule HighWire.TimelineTest do
       refute post.complete
     end
 
+    test "a thread with no replies is a finished read" do
+      # An empty answer is the whole of a thread that has no replies. It
+      # is not a read the page has to keep waiting on.
+      [root | _] = fork_window()
+      {:ok, client} = ThreadClient.start([])
+      st = %{client: client, messages: %{messages: [root]}}
+
+      {:reply, post, _st} =
+        Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
+
+      assert post.root["key"] == "%r=.sha256"
+      assert post.replies == []
+      assert post.complete
+    end
+
     test "a row and its thread page count the same replies" do
       # The roots rollup counts only what the engine's thread view seated;
       # the window also carries a fork the page renders. The row must show
