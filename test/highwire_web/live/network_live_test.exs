@@ -77,9 +77,10 @@ defmodule HighWireWeb.NetworkLiveTest do
       |> render_click()
 
       # The disabled-engine answer can land before the first render, so
-      # assert the settled outcome rather than the transient notice.
-      Process.sleep(200)
-      assert render(view) =~ "disabled in this configuration"
+      # assert the settled outcome rather than the transient notice —
+      # once the view has it, not a fixed span after the click.
+      html = wait_for_switch_answer(view)
+      assert html =~ "disabled in this configuration"
     end
 
     test "re-clicking the active profile is a no-op", %{conn: conn} do
@@ -982,6 +983,19 @@ defmodule HighWireWeb.NetworkLiveTest do
 
   # Point :application_dir at a throwaway home for the one suite that
   # reads the address book off disk.
+  # The switch answer is a message from a task, so the click's own render
+  # can still show the attempt in flight. Wait the view out of that state
+  # by reading its socket, so the settled notice is on screen when this
+  # returns. The budget is generous because the suite runs concurrently.
+  defp wait_for_switch_answer(view, tries \\ 500) do
+    if tries > 0 and :sys.get_state(view.pid).socket.assigns.switching do
+      Process.sleep(10)
+      wait_for_switch_answer(view, tries - 1)
+    else
+      render(view)
+    end
+  end
+
   defp with_temp_home do
     home = Path.join(System.tmp_dir!(), "netlive_#{System.unique_integer([:positive])}")
     File.mkdir_p!(Path.join(home, ".ssberl"))
