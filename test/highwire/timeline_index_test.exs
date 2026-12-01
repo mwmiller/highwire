@@ -370,5 +370,17 @@ defmodule HighWire.TimelineIndexTest do
       {:noreply, _st} = Timeline.handle_info({HighWire.SSB.Client, ref2, :done}, st)
       refute_received {HighWire.Timeline, :updated, _}
     end
+
+    test "a finalized payload is kept for the next session" do
+      st = finalize_state(%{})
+      [ref | _] = Map.keys(st.pending)
+      {:noreply, _st} = Timeline.handle_info({HighWire.SSB.Client, ref, :done}, st)
+
+      cached = HighWire.TimelineCache.load()
+
+      assert cached
+      assert cached.self_id == "@me.ed25519"
+      assert Enum.any?(cached.feed, &(&1.msg["key"] == "%post.sha256"))
+    end
   end
 end

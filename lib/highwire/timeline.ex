@@ -68,6 +68,7 @@ defmodule HighWire.Timeline do
   alias HighWire.SSB.{
     Client,
     FeedAudit,
+    Identities,
     Keys,
     MessageIndex,
     PrivateBox,
@@ -79,6 +80,7 @@ defmodule HighWire.Timeline do
 
   alias HighWire.Suggester
   alias HighWire.ThreadGraph
+  alias HighWire.TimelineCache
   alias HighWireWeb.MessageText
 
   @topic "timeline"
@@ -203,6 +205,12 @@ defmodule HighWire.Timeline do
   # hammered.
   @latest_retry_ms 1_000
   @latest_retry_max_ms 30_000
+
+  # How often the last complete payload is written for the next session.
+  # A busy reload rebuilds the payload more often than a restart can use
+  # it, and the write is the whole feed; the rows on disk are the ones a
+  # session closed on, so a little staleness costs nothing.
+  @cache_interval_ms :timer.seconds(10)
 
   # After a rail refresh the Suggester may serve a prefetched set at
   # once or finish a background ranking in a second or two; the sync
@@ -1041,6 +1049,9 @@ defmodule HighWire.Timeline do
       # than log one "stray" per straggler (cleared when the stream ends).
       abandoned: MapSet.new(),
       acc: [],
+      # When the payload was last written for the next session; nil until
+      # the first finalize of this one.
+      payload_cached_at: nil,
       # key → thread head, kept across folds and restarts so a
       # conversation survives the window ageing its middle out (see
       # fold_thread_roots/2 and HighWire.ThreadGraph).
@@ -1084,8 +1095,12 @@ defmodule HighWire.Timeline do
     }
 
     if Sidecar.enabled?() do
+      # A new session opens on the feed the last one closed: with the
+      # cached payload in hand the first mount draws rows, names and
+      # avatars while the engine connects, and the window's first
+      # payload replaces them wholesale.
       send(self(), :connect)
-      {:ok, state}
+      {:ok, %{state | messages: cached_messages() || state.messages}}
     else
       {:ok, %{state | status: :disabled}}
     end
@@ -3822,8 +3837,46 @@ defmodule HighWire.Timeline do
         %{state | messages: payload}
       end
 
+    state = cache_payload(state, payload)
     state = %{state | status: :ok, pending: %{}, done_count: 0}
     kick_profile_fetch(state, missing, base, post_refs)
+  end
+
+  # The feed the last session closed on, when it was this identity's:
+  # another account's rows are not this reader's page, and the window's
+  # first payload replaces whatever is shown here anyway.
+  defp cached_messages do
+    case TimelineCache.load() do
+      %{self_id: nil} = payload ->
+        payload
+
+      %{self_id: id} = payload when is_binary(id) ->
+        if id == Identities.active_id(), do: payload
+
+      _ ->
+        nil
+    end
+  end
+
+  # Keep the payload this session last completed, so the next one opens
+  # with rows instead of an empty page. A rebuild writes at most once
+  # every @cache_interval_ms: the write is the whole feed, and the next
+  # restart can only show the last write anyway.
+  defp cache_payload(state, payload) do
+    now = System.monotonic_time(:millisecond)
+
+    case Map.get(state, :payload_cached_at) do
+      nil ->
+        TimelineCache.save(payload)
+        Map.put(state, :payload_cached_at, now)
+
+      at when now - at >= @cache_interval_ms ->
+        TimelineCache.save(payload)
+        Map.put(state, :payload_cached_at, now)
+
+      _at ->
+        state
+    end
   end
 
   # The contact drain finished: fold the follow events into the
