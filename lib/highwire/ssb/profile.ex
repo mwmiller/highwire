@@ -45,7 +45,14 @@ defmodule HighWire.SSB.Profile do
 
   use GenServer
 
+  require Logger
+
   @table __MODULE__
+
+  # The file the table is saved to, so a session starts with the names
+  # and pictures the last one resolved instead of short ids while the
+  # about drain walks the store again.
+  @dets :highwire_profiles
 
   @type profile :: %{name: binary() | nil, image: binary() | nil, description: binary() | nil}
   @type profiles :: %{optional(binary()) => profile()}
@@ -55,10 +62,26 @@ defmodule HighWire.SSB.Profile do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
+  @doc "The read model's file, under the app home."
+  @spec store_path() :: String.t()
+  def store_path, do: Path.join(HighWire.home_dir(), "profiles.dets")
+
   @impl true
-  def init(_opts) do
+  def init(opts) do
     _ = new_table()
-    {:ok, %{}}
+    {:ok, %{persist: open_store(Keyword.get(opts, :path, store_path()))}}
+  end
+
+  @impl true
+  def terminate(_reason, state) do
+    if state.persist, do: close_store()
+    :ok
+  end
+
+  @impl true
+  def handle_cast({:persist, rows}, state) do
+    write_store(state, rows)
+    {:noreply, state}
   end
 
   @impl true
@@ -105,6 +128,7 @@ defmodule HighWire.SSB.Profile do
       end)
 
     true = :ets.insert(ensure_table(), entries)
+    persist(entries)
     :ok
   end
 
@@ -125,7 +149,9 @@ defmodule HighWire.SSB.Profile do
   @spec put_about(binary(), map(), :own | :ours) :: :ok
   def put_about(id, fields, source)
       when is_binary(id) and is_map(fields) and source in [:own, :ours] do
-    true = :ets.insert(ensure_table(), {id, about_entry(raw(id), fields, source)})
+    entry = about_entry(raw(id), fields, source)
+    true = :ets.insert(ensure_table(), {id, entry})
+    persist([{id, entry}])
     :ok
   end
 
@@ -137,6 +163,7 @@ defmodule HighWire.SSB.Profile do
   @spec put_rev(integer()) :: :ok
   def put_rev(rev) when is_integer(rev) do
     true = :ets.insert(ensure_table(), {:rev, rev})
+    persist([{:rev, rev}])
     :ok
   end
 
@@ -344,6 +371,79 @@ defmodule HighWire.SSB.Profile do
     end
   rescue
     ArgumentError -> nil
+  end
+
+  # The table is the read; the file is what a later session reads. The
+  # write happens in this process, so everything in the file has already
+  # been in the table — a page never sees a name the cache does not.
+  defp persist(rows) do
+    if Process.whereis(__MODULE__), do: GenServer.cast(__MODULE__, {:persist, rows})
+    :ok
+  end
+
+  defp open_store(path) do
+    File.mkdir_p!(Path.dirname(path))
+
+    case :dets.open_file(@dets, [
+           {:file, String.to_charlist(path)},
+           {:type, :set},
+           {:keypos, 1},
+           {:repair, true},
+           {:access, :read_write}
+         ]) do
+      {:ok, @dets} ->
+        load_store()
+        true
+
+      {:error, reason} ->
+        Logger.warning("profile: cannot open #{inspect(path)}: #{inspect(reason)}")
+        false
+    end
+  rescue
+    error ->
+      Logger.warning("profile: cannot open #{inspect(path)}: #{Exception.message(error)}")
+      false
+  end
+
+  # Everything the last session learned, back in the table before any
+  # page can read it: this is what lets the first paint carry names and
+  # pictures rather than short ids while the about drain walks the store.
+  defp load_store do
+    :dets.foldl(
+      fn
+        {id, entry}, acc when is_binary(id) and is_map(entry) ->
+          true = :ets.insert(@table, {id, entry})
+          acc
+
+        {:rev, rev}, acc when is_integer(rev) ->
+          true = :ets.insert(@table, {:rev, rev})
+          acc
+
+        _entry, acc ->
+          acc
+      end,
+      :ok,
+      @dets
+    )
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp write_store(%{persist: false}, _rows), do: :ok
+  defp write_store(_state, []), do: :ok
+
+  defp write_store(_state, rows) do
+    :dets.insert(@dets, rows)
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp close_store do
+    _ = :dets.close(@dets)
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   # The owner creates; everyone else asks it to. Reads and writes stay
