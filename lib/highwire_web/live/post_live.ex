@@ -60,6 +60,7 @@ defmodule HighWireWeb.PostLive do
        reply_error: nil,
        reply_pending: false,
        reply_key: nil,
+       reply_sent: nil,
        like_pending: MapSet.new(),
        like_error: nil,
        mention_suggestions: [],
@@ -122,8 +123,11 @@ defmodule HighWireWeb.PostLive do
     socket =
       case result do
         {:ok, _key} ->
+          # What went out, so its own late echo can be told from a draft.
+          sent = String.trim(socket.assigns.reply_body)
+
           socket
-          |> assign(reply_body: "", reply_error: nil, reply_key: nil)
+          |> assign(reply_body: "", reply_error: nil, reply_key: nil, reply_sent: sent)
           |> clear_reply()
 
         {:error, reason} ->
@@ -394,7 +398,17 @@ defmodule HighWireWeb.PostLive do
 
   @impl true
   def handle_event("reply-draft", %{"body" => body}, socket) do
-    {:noreply, socket |> assign(reply_body: body) |> save_reply()}
+    if echo?(socket, body) do
+      # The change event the press's blur leaves behind lands after the
+      # reply went out, still carrying the text that was just sent.
+      # Writing it back would refill the cleared box and keep the draft
+      # the publish dropped, so the one echo of the sent body is dropped
+      # instead. Once dropped the guard is spent: the same words typed
+      # again are a new draft.
+      {:noreply, assign(socket, reply_sent: nil)}
+    else
+      {:noreply, socket |> assign(reply_body: body) |> save_reply()}
+    end
   end
 
   # Picking the message a reply answers: the pick is held as the branch
@@ -581,6 +595,12 @@ defmodule HighWireWeb.PostLive do
 
     socket
   end
+
+  # Whether this draft is the one the reply just sent, arriving late.
+  defp echo?(%{assigns: %{reply_sent: sent}}, body) when is_binary(sent),
+    do: String.trim(body) == sent
+
+  defp echo?(_socket, _body), do: false
 
   defp clear_reply(socket) do
     with id when is_binary(id) <- socket.assigns.self_id,
