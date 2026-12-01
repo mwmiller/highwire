@@ -51,27 +51,41 @@ defmodule HighWireWeb.PostLiveTest do
       assert assigns.root == root
       refute assigns.not_found
       assert render(view) =~ "seedkeep"
+
+      # An unfinished read asks again on its own: a broadcast is not
+      # promised to follow, and the reader's own answer must not wait on
+      # one. The retry reloads the same thread, keeps it, and waits longer
+      # for the next, rather than blanking the page.
+      before = assigns.thread_retry_ms
+      send(view.pid, :retry_thread)
+      retried = :sys.get_state(view.pid).socket.assigns
+      assert retried.root == root
+      assert is_reference(retried.thread_retry)
+      assert retried.thread_retry_ms > before
+      assert render(view) =~ "seedkeep"
     end
   end
 
   describe "a thread read that did not finish" do
-    test "keeps the thread already drawn instead of replacing it" do
+    test "keeps the thread already drawn, even when the read names another root" do
+      head = msg(@alice, "%keep-drawn-root=.sha256", "the post")
       drawn = msg(@alice, "%keep-drawn=.sha256", "already here")
-      partial = msg(@alice, "%keep-drawn-partial=.sha256", "cut short")
 
       post = %{
-        root: msg(@alice, "%keep-drawn-root=.sha256", "the post"),
-        replies: [partial],
+        # A root walk that could not read a parent answers with the message
+        # the path named: the leaf, not the thread's head. That is not a
+        # reason to rebase the page onto the leaf.
+        root: msg(@alice, "%keep-drawn-leaf=.sha256", "the leaf"),
+        replies: [drawn],
         focus: nil,
         complete: false
       }
 
-      # The read answered one reply of a chain it did not finish. The page
-      # keeps what it shows and reports the read as unfinished — which is
-      # what leaves its thread signature alone, so the broadcasts that end
-      # the fold get another read rather than being taken as settled.
-      assert PostLive.thread(post, %{root: post.root, replies: [drawn]}) ==
-               {post.root, [drawn], false, false}
+      # The read answered a chain it did not finish. The page keeps what it
+      # shows and asks for the read again, so the reply it is waiting for
+      # appears without waiting on a broadcast that may never come.
+      assert PostLive.thread(post, %{root: head, replies: [drawn]}) ==
+               {head, [drawn], false, true}
     end
 
     test "draws the replies it did answer when the page has none yet" do
@@ -85,10 +99,24 @@ defmodule HighWireWeb.PostLiveTest do
       }
 
       # A thread mounted before its read finished has nothing to keep, so
-      # it draws what the read answered: a partial chain on screen beats
-      # an empty one, and the finished read that follows replaces it.
+      # it draws what the read answered and asks again for the rest.
       assert PostLive.thread(post, %{root: post.root, replies: []}) ==
                {post.root, [partial], false, true}
+    end
+
+    test "a finished read replaces the thread and stops asking" do
+      drawn = msg(@alice, "%finished-drawn=.sha256", "already here")
+      read = msg(@alice, "%finished-read=.sha256", "the answer")
+
+      post = %{
+        root: msg(@alice, "%finished-root=.sha256", "the post"),
+        replies: [read],
+        focus: nil,
+        complete: true
+      }
+
+      assert PostLive.thread(post, %{root: post.root, replies: [drawn]}) ==
+               {post.root, [read], false, false}
     end
   end
 

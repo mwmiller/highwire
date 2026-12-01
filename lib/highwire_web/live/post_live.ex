@@ -28,6 +28,15 @@ defmodule HighWireWeb.PostLive do
 
   import HighWireWeb.Components.Time, only: [age: 1]
 
+  # An unfinished thread read is asked again on a timer. Waiting for a
+  # broadcast is not enough: a publish broadcasts once, and a quiet feed
+  # may say nothing more for hours, so the reader's own answer could stay
+  # hidden behind the thread we kept. The delay doubles, so a read that
+  # never finishes (a reply whose parent the store cannot produce) is a
+  # slow poll rather than a spin, and a finished read starts it over.
+  @thread_retry_ms 250
+  @thread_retry_max_ms 30_000
+
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(HighWire.PubSub, Timeline.topic())
@@ -56,6 +65,8 @@ defmodule HighWireWeb.PostLive do
        mention_suggestions: [],
        relationships: %{},
        thread_sig: nil,
+       thread_retry: nil,
+       thread_retry_ms: @thread_retry_ms,
        blob_rev: 0
      )}
   end
@@ -148,6 +159,11 @@ defmodule HighWireWeb.PostLive do
     end
   end
 
+  # The read we kept a thread for, asked again.
+  def handle_info(:retry_thread, socket) do
+    {:noreply, socket |> assign(thread_retry: nil) |> reload()}
+  end
+
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   defp reload(%{assigns: %{raw_key: nil}} = socket), do: socket
@@ -157,7 +173,7 @@ defmodule HighWireWeb.PostLive do
   defp load(socket, raw_key) do
     {status, payload} = Timeline.snapshot()
     post = Timeline.post(raw_key)
-    {root, replies, not_found, settled?} = thread(post, socket.assigns)
+    {root, replies, not_found, retry?} = thread(post, socket.assigns)
     relationships = relationships(payload, root, replies)
 
     socket
@@ -182,17 +198,33 @@ defmodule HighWireWeb.PostLive do
       my_likes: Map.get(payload, :my_likes, []),
       self_id: Map.get(payload, :self_id),
       relationships: relationships,
-      # A thread we kept rather than replaced leaves its signature where
-      # it was: the next broadcast is another chance at a finished read,
-      # instead of a settled answer that never arrives.
-      thread_sig:
-        if(settled?,
-          do: thread_sig(payload, root, replies),
-          else: Map.get(socket.assigns, :thread_sig)
-        ),
+      # Recomputed even for a thread we kept: the signature is built from
+      # the messages on screen, so a new reply in the payload is news and
+      # a broadcast that touches none of them is not.
+      thread_sig: thread_sig(payload, root, replies),
       blob_rev: Map.get(payload, :blob_rev, 0)
     )
     |> request_missing_profiles()
+    |> retry_unfinished_read(retry?)
+  end
+
+  defp retry_unfinished_read(socket, true) do
+    if socket.assigns.thread_retry do
+      socket
+    else
+      timer = Process.send_after(self(), :retry_thread, socket.assigns.thread_retry_ms)
+
+      assign(socket,
+        thread_retry: timer,
+        thread_retry_ms: min(socket.assigns.thread_retry_ms * 2, @thread_retry_max_ms)
+      )
+    end
+  end
+
+  defp retry_unfinished_read(socket, false) do
+    if timer = socket.assigns.thread_retry, do: Process.cancel_timer(timer)
+
+    assign(socket, thread_retry: nil, thread_retry_ms: @thread_retry_ms)
   end
 
   # Timeline.post/1 answers nil both for a key the local store does not
@@ -206,31 +238,32 @@ defmodule HighWireWeb.PostLive do
     {root, Map.get(assigns, :replies, []), false, true}
   end
 
-  def thread(nil, _assigns), do: {nil, [], true, true}
+  def thread(nil, _assigns), do: {nil, [], true, false}
 
   # A thread read that never finished is not news about this thread: the
   # engine is folding the reply we just published, or the read model is
   # between reloads, and drawing what it did answer drops replies already
   # on screen and seats the rest against a chain it did not finish — the
   # answer lands at the end of the thread, then jumps under its parent on
-  # the next read. Keep the thread we are showing; a finished read, which
-  # follows on the broadcasts that end the fold, replaces it.
+  # the next read. Keep the thread we are showing, and ask for the read
+  # again; a finished one replaces it.
+  #
+  # The read's root is not compared with the drawn one: a root walk that
+  # could not read a parent answers with the message the path named, which
+  # is exactly when the read must not be drawn over the thread on screen.
+  # With nothing drawn there is nothing to keep, and its replies are drawn
+  # as they come.
   #
   # Public (with @doc false) for direct tests: the decision is pure, and
   # the engine's thread read cannot be made to answer short under test.
   @doc false
-  def thread(%{complete: false, root: %{"key" => key} = root} = post, %{
-        root: %{"key" => key},
-        replies: replies
-      })
-      when is_list(replies) do
-    case replies do
-      [] -> {root, post.replies || [], false, true}
-      kept -> {root, kept, false, false}
-    end
+  def thread(%{complete: false}, %{root: root, replies: [_ | _] = drawn}) when not is_nil(root) do
+    {root, drawn, false, true}
   end
 
-  def thread(post, _assigns), do: {post.root, post.replies || [], false, true}
+  def thread(post, _assigns) do
+    {post.root, post.replies || [], false, Map.get(post, :complete, true) == false}
+  end
 
   # The reader's standing with everyone this thread shows. One read of the
   # store's incoming edges for the whole page, the same trade the feed
