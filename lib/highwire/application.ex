@@ -35,6 +35,7 @@ defmodule HighWire.Application do
           HighWire.Chess.Kibitz,
           HighWire.Contacts,
           HighWire.SSB.Profile,
+          HighWire.SSB.Relations,
           HighWire.Timeline,
           HighWireWeb.Endpoint
         ]

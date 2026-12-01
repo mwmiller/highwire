@@ -22,6 +22,8 @@ defmodule HighWire.SSB.Relations do
   following nobody.
   """
 
+  use GenServer
+
   @table __MODULE__
   @incoming HighWire.SSB.Relations.Incoming
 
@@ -54,10 +56,30 @@ defmodule HighWire.SSB.Relations do
   @type state ::
           :self | :mutual | :following | :followed_by | :blocked | :blocking | :reading
 
+  @doc false
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @impl true
+  def init(_opts) do
+    _ = new_tables()
+    {:ok, %{}}
+  end
+
+  @impl true
+  def handle_call(:create, _from, state) do
+    {:reply, new_tables(), state}
+  end
+
   @doc """
-  Create the tables when they are not up yet. The Timeline calls this from
-  its init, so the writer owns them for the life of the process; reads
-  against tables that are gone answer emptily.
+  Make sure both tables are up. The supervised process owns them, so a
+  caller that finds a table missing asks that process rather than making
+  one of its own: rows written through a caller-owned table would vanish
+  with that caller (a test case, or a Timeline restarted per case). Only
+  when nothing supervises the module — a bare script, or a module loaded
+  without the app — does the caller create the tables itself. Writes also
+  self-heal, so a graph whose tables are gone refills on the next pass.
   """
   @spec create() :: :ok
   def create do
@@ -97,6 +119,11 @@ defmodule HighWire.SSB.Relations do
     end
   rescue
     ArgumentError -> :ok
+  catch
+    # The owner is supervised and restarts within moments; a fold that
+    # lands in that window is dropped rather than taking its caller down,
+    # and the next drain pass folds the same contact messages again.
+    :exit, _ -> :ok
   end
 
   def fold(_msg), do: :ok
@@ -322,9 +349,40 @@ defmodule HighWire.SSB.Relations do
   defp timestamp(%{"value" => %{"timestamp" => ts}}) when is_number(ts), do: round(ts)
   defp timestamp(_msg), do: 0
 
-  # Ordered sets: the pair is the key, and both reads are prefix scans of
-  # one of them.
+  defp new_tables do
+    _ = new_table(@table)
+    _ = new_table(@incoming)
+    :ok
+  end
+
+  # The owner creates; everyone else asks it to. Reads and writes stay
+  # direct ETS calls, so a fold costs no round trip once the tables are
+  # there.
   defp ensure_table(table) do
+    case :ets.whereis(table) do
+      :undefined -> owner_table(table)
+      _tid -> table
+    end
+  end
+
+  defp owner_table(table) do
+    case Process.whereis(__MODULE__) do
+      nil ->
+        new_table(table)
+
+      _pid ->
+        :ok = GenServer.call(__MODULE__, :create)
+        table
+    end
+  end
+
+  # Only the owner runs this — from its init and its `:create` call. A
+  # second caller that lost the race lands on the existing tables.
+  #
+  # Ordered sets: the pair is the key, and both reads are prefix scans of
+  # one of them. Public because the Timeline folds into them from its own
+  # process.
+  defp new_table(table) do
     :ets.new(table, [
       :named_table,
       :ordered_set,

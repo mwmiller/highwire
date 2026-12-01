@@ -952,7 +952,9 @@ defmodule HighWire.Timeline do
 
     # Whom each feed follows and blocks: the contact pass leaves its
     # graph here, so a profile can answer for the feed it is about
-    # rather than only for the reader.
+    # rather than only for the reader. Like Profile's, these tables are
+    # owned by the supervised Relations process, not by this one, so a
+    # Timeline restart does not take the graph with it.
     _ = Relations.create()
 
     state = %{
