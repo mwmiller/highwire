@@ -980,6 +980,16 @@ defmodule HighWire.Timeline do
     # history, which is the fold that used to hold up the first payload.
     contacts = ContactCache.load()
 
+    # The feeds the store holds an about for — the rail's filter — back
+    # from the profile file, so the filter is armed at boot and the about
+    # drain can resume from its cursor instead of walking the store.
+    about_ids = Profile.about_ids()
+
+    # An empty set is an about drain that never read this store, whatever
+    # a cursor may say: a lost profile file would otherwise leave the rail
+    # filtering against names no pass would refill.
+    if MapSet.size(about_ids) == 0, do: MessageIndex.clear_cursor("about")
+
     state = %{
       status: :connecting,
       client: nil,
@@ -1016,10 +1026,10 @@ defmodule HighWire.Timeline do
       # it, rather than once per item.
       about_snapshot?: true,
       # The feeds the store holds an `about` message for — the rail
-      # suggests nothing else. Starts empty so the filter is armed from
-      # the first pass: the about drain fills it, and once it has read
-      # the store at least once the candidate list is narrowed for good.
-      about_ids: MapSet.new(),
+      # suggests nothing else. Entries only grow, and each one is written
+      # through to the profile file, so the filter is armed from disk on
+      # a boot and the drain only has to fold what arrived since.
+      about_ids: about_ids,
       # Tombstones and edits arrive outside the per-feed windows, so they
       # get their own live store-wide tail and land in the local index the
       # render path consults. The `*_snapshot?` flag is true while the
@@ -2646,9 +2656,11 @@ defmodule HighWire.Timeline do
   # messagesByType("about"): which feeds the store can speak for — the
   # Suggester's rail filter — and the names and bios the profile page
   # shows. Opened as a live tail like the tombstone/edit drains, so a
-  # name published after the pass lands without waiting for a cycle.
-  # No cursor, unlike those drains: the read model lives only as long as
-  # this process, so every boot must walk the store once to refill it.
+  # name published after the pass lands without waiting for a cycle. Ids
+  # and names outlive the session in the profile file, so the cursor
+  # moves with the items: a boot reads only what this store has not
+  # already folded, and the first pass over a store has none.
+  #
   # Only the feed's own word for itself, or ours about them, is written:
   # anyone can publish an about naming someone, and a third party's name
   # for a target is not what that target goes by.
@@ -2664,6 +2676,11 @@ defmodule HighWire.Timeline do
         else
           state
         end
+
+      # The item has landed (its id and any trusted fields are written
+      # through), so the next boot may start after it. An item with no
+      # usable time leaves the cursor where it is.
+      advance_cursor("about", [msg])
 
       {:noreply, state}
     end
@@ -2685,6 +2702,11 @@ defmodule HighWire.Timeline do
 
   def handle_info({Client, ref, {:error, reason}}, %{about_ref: ref} = state) do
     Logger.debug("timeline: about stream failed: #{inspect(reason)}")
+    # A filtered pass the engine will not answer must not leave the drain
+    # resuming from a point it can never ask past: the next pass walks the
+    # store, and the ids already on disk make what it sees again cheap.
+    MessageIndex.clear_cursor("about")
+
     {:noreply, refresh_names(%{state | about_ref: nil, about_snapshot?: true})}
   end
 
@@ -3532,12 +3554,13 @@ defmodule HighWire.Timeline do
 
   # messagesByType("about"): the rail's feed filter and the names/bios the
   # read model owns. Same dedicated connection as the contact pass, but a
-  # live tail: the whole store is walked once per boot (the read model does
-  # not outlive this process, so there is no cursor to resume from) and
-  # then every new about arrives as it lands.
+  # live tail. Names and ids survive a session in the profile file, so the
+  # snapshot resumes from the drain's cursor — carried on `gt` — and only
+  # the abouts that landed since are read; a store the drain has never
+  # read has no cursor and is walked whole, once.
   defp open_about_drain(state) do
     {client, state} = drain_endpoint(state)
-    args = live_by_type("about", nil)
+    args = live_by_type("about", MessageIndex.cursor("about"))
 
     with true <- is_pid(client),
          {:ok, ref} <- Client.stream(client, ["messagesByType"], args, self()) do
@@ -4037,7 +4060,18 @@ defmodule HighWire.Timeline do
         {state, false}
 
       {id, author, fields} ->
-        state = %{state | about_ids: MapSet.put(state.about_ids || MapSet.new(), id)}
+        known = state.about_ids || MapSet.new()
+
+        # A new id is written through to the profile file with the names:
+        # the rail's filter must be armed from disk on the next boot, or
+        # the drain's cursor would leave suggestions with nothing to rank.
+        state =
+          if MapSet.member?(known, id) do
+            state
+          else
+            Profile.put_about_id(id)
+            %{state | about_ids: MapSet.put(known, id)}
+          end
 
         source = about_source(author, id, state.self_id)
 

@@ -1360,6 +1360,47 @@ defmodule HighWire.TimelineTest do
       assert st.acc == []
     end
 
+    test "the about drain resumes from its cursor" do
+      MessageIndex.clear_cursor("about")
+      MessageIndex.advance_cursor("about", 42)
+
+      dedicated =
+        start_supervised!(%{id: :fake_about_drain, start: {FakeClient, :start_link, [nil]}})
+
+      st = drain_state(about_ref: nil, status: :ok, drain_client: dedicated)
+      {:noreply, _st} = Timeline.handle_info({:reload, 0}, st)
+
+      assert {["messagesByType"],
+              [%{"type" => "about", "live" => true, "old" => true, "gt" => 42}]} in FakeClient.streams(
+               dedicated
+             )
+    end
+
+    test "an about item is written through and moves the about cursor" do
+      MessageIndex.clear_cursor("about")
+      ref = make_ref()
+
+      about =
+        msg("@a.ed25519", "%about10.sha256", 7_000, %{
+          "type" => "about",
+          "about" => "@b.ed25519",
+          "name" => "B"
+        })
+        # The envelope's own received time is what the cursor compares.
+        |> Map.put("timestamp", 7_000)
+
+      # A third party's word about B: the id joins the rail's filter, the
+      # name is not B's own and is not written.
+      st =
+        drain_state(about_ref: ref, about_snapshot?: false, status: :loading)
+
+      {:noreply, st} = Timeline.handle_info({Client, ref, {:item, about}}, st)
+
+      assert MapSet.member?(st.about_ids, "@b.ed25519")
+      assert MapSet.member?(Profile.about_ids(), "@b.ed25519")
+      assert MessageIndex.cursor("about") == 7_000
+    end
+
     test "the drain opens on its dedicated connection, never the shared one" do
       main = start_supervised!(%{id: :fake_main, start: {FakeClient, :start_link, [nil]}})
 
@@ -1369,8 +1410,9 @@ defmodule HighWire.TimelineTest do
       st = drain_state(contact_ref: nil, status: :ok, client: main, drain_client: dedicated)
 
       # No cursor from an earlier case: this asserts the first pass of a
-      # store the drain has never read.
+      # store the drains have never read.
       MessageIndex.clear_cursor("contact")
+      MessageIndex.clear_cursor("about")
 
       {:noreply, st} = Timeline.handle_info({:reload, 0}, st)
 

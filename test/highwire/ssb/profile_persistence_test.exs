@@ -15,6 +15,7 @@ defmodule HighWire.SSB.ProfilePersistenceTest do
     id = "@profile-persist-#{System.unique_integer([:positive])}.ed25519"
 
     :ok = Profile.put_about(id, %{"name" => "Kept Name", "description" => "a bio"})
+    :ok = Profile.put_about_id(id)
     Profile.put_all(%{id => %{image: "&kept=.sha256"}})
     :ok = Profile.put_rev(42)
 
@@ -31,5 +32,6 @@ defmodule HighWire.SSB.ProfilePersistenceTest do
            }
 
     assert Profile.rev() == 42
+    assert MapSet.member?(Profile.about_ids(), id)
   end
 end

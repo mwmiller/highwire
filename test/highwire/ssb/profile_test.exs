@@ -28,6 +28,16 @@ defmodule HighWire.SSB.ProfileTest do
       assert entry.image == "&second=.sha256"
     end
 
+    test "the feeds with an about are written through" do
+      id = "@profile-about-#{:erlang.unique_integer([:positive])}.ed25519"
+
+      :ok = Profile.put_about_id(id)
+      :sys.get_state(Profile)
+
+      assert MapSet.member?(Profile.about_ids(), id)
+      assert :dets.lookup(:highwire_profiles, {:about_id, id}) == [{{:about_id, id}, true}]
+    end
+
     test "an about that says the same thing again is not written" do
       id = "@profile-same-about-#{:erlang.unique_integer([:positive])}.ed25519"
 

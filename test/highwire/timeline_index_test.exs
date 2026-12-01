@@ -8,6 +8,7 @@ defmodule HighWire.TimelineIndexTest do
 
   alias HighWire.ContactCache
   alias HighWire.SSB.MessageIndex
+  alias HighWire.SSB.Profile
   alias HighWire.Timeline
 
   setup do
@@ -150,6 +151,36 @@ defmodule HighWire.TimelineIndexTest do
       assert MapSet.member?(state.contact_keys, key)
       assert MapSet.member?(state.contact_edges, {"@seed-a.ed25519", "@seed-b.ed25519"})
       assert state.collapsed_contacts.rows[{"@seed-a.ed25519", :followed}] == [spate]
+    end
+  end
+
+  # The about drain's ids are the rail's suggestion filter. They live in
+  # the profile file now, so a boot arms the filter and the drain can
+  # resume from its cursor instead of walking the store's abouts.
+  describe "the about drain" do
+    test "a boot starts with the feeds the store has an about for" do
+      id = "@about-seeded-#{System.unique_integer([:positive])}.ed25519"
+      :ok = Profile.put_about_id(id)
+
+      :ok = Supervisor.terminate_child(HighWire.Supervisor, Timeline)
+      {:ok, _pid} = Supervisor.restart_child(HighWire.Supervisor, Timeline)
+
+      assert MapSet.member?(:sys.get_state(Timeline).about_ids, id)
+    end
+
+    test "a restart keeps the cursor its ids can arm the filter with" do
+      # The guard that drops a cursor only fires on an empty id set — a
+      # profile file gone while the cursor survived. With ids on disk the
+      # drain resumes as usual.
+      :ok = Profile.put_about_id("@about-kept-#{System.unique_integer([:positive])}.ed25519")
+      MessageIndex.advance_cursor("about", 42)
+
+      assert MessageIndex.cursor("about") == 42
+
+      :ok = Supervisor.terminate_child(HighWire.Supervisor, Timeline)
+      {:ok, _pid} = Supervisor.restart_child(HighWire.Supervisor, Timeline)
+
+      assert MessageIndex.cursor("about") == 42
     end
   end
 

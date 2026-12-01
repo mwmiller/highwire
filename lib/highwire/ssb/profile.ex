@@ -167,6 +167,29 @@ defmodule HighWire.SSB.Profile do
   @spec put_about(binary(), map()) :: :ok
   def put_about(id, fields), do: put_about(id, fields, :own)
 
+  @doc """
+  Record a feed the store holds an `about` message for — the set the
+  rail's suggestion filter ranks against. Kept beside the presentations,
+  so a boot arms the filter without walking the store's abouts: the
+  ids and the names they belong to share one file and one lifetime.
+  """
+  @spec put_about_id(binary()) :: :ok
+  def put_about_id(id) when is_binary(id) do
+    true = :ets.insert(ensure_table(), {{:about_id, id}, true})
+    persist([{{:about_id, id}, true}])
+    :ok
+  end
+
+  @doc "Every feed the store has an about for, as the last session learned them."
+  @spec about_ids() :: MapSet.t(binary())
+  def about_ids do
+    @table
+    |> :ets.select([{{{:about_id, :"$1"}, :_}, [], [:"$1"]}])
+    |> MapSet.new()
+  rescue
+    ArgumentError -> MapSet.new()
+  end
+
   @doc "Record the blob revision avatar URLs cache-bust on."
   @spec put_rev(integer()) :: :ok
   def put_rev(rev) when is_integer(rev) do
@@ -438,6 +461,10 @@ defmodule HighWire.SSB.Profile do
 
         {:rev, rev}, acc when is_integer(rev) ->
           true = :ets.insert(@table, {:rev, rev})
+          acc
+
+        {{:about_id, id}, true}, acc when is_binary(id) ->
+          true = :ets.insert(@table, {{:about_id, id}, true})
           acc
 
         _entry, acc ->
