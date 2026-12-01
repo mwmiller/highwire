@@ -119,13 +119,15 @@ defmodule HighWire.SSB.Profile do
   @spec put_all(map()) :: :ok
   def put_all(profiles) when is_map(profiles) do
     entries =
-      Enum.map(profiles, fn
+      profiles
+      |> Enum.map(fn
         {id, profile} when is_map(profile) ->
           {id, payload_entry(raw(id), profile)}
 
         {id, _other} ->
           {id, payload_entry(raw(id), %{})}
       end)
+      |> changed()
 
     true = :ets.insert(ensure_table(), entries)
     persist(entries)
@@ -149,9 +151,15 @@ defmodule HighWire.SSB.Profile do
   @spec put_about(binary(), map(), :own | :ours) :: :ok
   def put_about(id, fields, source)
       when is_binary(id) and is_map(fields) and source in [:own, :ours] do
-    entry = about_entry(raw(id), fields, source)
-    true = :ets.insert(ensure_table(), {id, entry})
-    persist([{id, entry}])
+    case changed([{id, about_entry(raw(id), fields, source)}]) do
+      [{^id, entry} = row] ->
+        true = :ets.insert(ensure_table(), row)
+        persist([{id, entry}])
+
+      [] ->
+        :ok
+    end
+
     :ok
   end
 
@@ -162,8 +170,11 @@ defmodule HighWire.SSB.Profile do
   @doc "Record the blob revision avatar URLs cache-bust on."
   @spec put_rev(integer()) :: :ok
   def put_rev(rev) when is_integer(rev) do
-    true = :ets.insert(ensure_table(), {:rev, rev})
-    persist([{:rev, rev}])
+    unless rev() == rev do
+      true = :ets.insert(ensure_table(), {:rev, rev})
+      persist([{:rev, rev}])
+    end
+
     :ok
   end
 
@@ -376,9 +387,19 @@ defmodule HighWire.SSB.Profile do
   # The table is the read; the file is what a later session reads. The
   # write happens in this process, so everything in the file has already
   # been in the table — a page never sees a name the cache does not.
+  defp persist([]), do: :ok
+
   defp persist(rows) do
     if Process.whereis(__MODULE__), do: GenServer.cast(__MODULE__, {:persist, rows})
     :ok
+  end
+
+  # Only the entries a write actually moves. A finalize hands over every
+  # feed it shows, and the engine's answer for almost all of them is the
+  # image already in the table; writing those through to disk on every
+  # pass made the cache the hot path for facts it already held.
+  defp changed(entries) do
+    Enum.filter(entries, fn {id, entry} -> raw(id) != entry end)
   end
 
   defp open_store(path) do

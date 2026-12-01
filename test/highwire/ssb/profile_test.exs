@@ -4,6 +4,44 @@ defmodule HighWire.SSB.ProfileTest do
   alias HighWire.Avatar, as: Ident
   alias HighWire.SSB.Profile
 
+  describe "the file" do
+    test "a payload writes only the entries it changes" do
+      id = "@profile-changed-#{:erlang.unique_integer([:positive])}.ed25519"
+
+      Profile.put_all(%{id => %{image: "&first=.sha256"}})
+      # Let the write-through cast land.
+      :sys.get_state(Profile)
+      assert [{^id, entry}] = :dets.lookup(:highwire_profiles, id)
+      assert entry.image == "&first=.sha256"
+
+      # Take the row out of the file behind the table's back: a payload
+      # that carries the same image again must not write it back.
+      :dets.delete(:highwire_profiles, id)
+      Profile.put_all(%{id => %{image: "&first=.sha256"}})
+      :sys.get_state(Profile)
+      assert :dets.lookup(:highwire_profiles, id) == []
+
+      # A new picture is a change, and goes through.
+      Profile.put_all(%{id => %{image: "&second=.sha256"}})
+      :sys.get_state(Profile)
+      assert [{^id, entry}] = :dets.lookup(:highwire_profiles, id)
+      assert entry.image == "&second=.sha256"
+    end
+
+    test "an about that says the same thing again is not written" do
+      id = "@profile-same-about-#{:erlang.unique_integer([:positive])}.ed25519"
+
+      :ok = Profile.put_about(id, %{"name" => "Same"})
+      :sys.get_state(Profile)
+      :dets.delete(:highwire_profiles, id)
+
+      :ok = Profile.put_about(id, %{"name" => "Same"})
+      :sys.get_state(Profile)
+
+      assert :dets.lookup(:highwire_profiles, id) == []
+    end
+  end
+
   describe "the avatar picture" do
     test "an about's image is the feed's own picture, ahead of the payload's" do
       id = "@profile-img-own-#{:erlang.unique_integer([:positive])}.ed25519"
