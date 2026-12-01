@@ -24,8 +24,15 @@ defmodule HighWire.SSB.Relations do
 
   use GenServer
 
+  require Logger
+
   @table __MODULE__
   @incoming HighWire.SSB.Relations.Incoming
+
+  # The file the two tables are saved to, so a session starts with the
+  # graph its contact messages named instead of refilling it from a
+  # store-wide walk.
+  @dets :highwire_relations
 
   @type relations :: %{follows: [binary()], blocked: [binary()]}
 
@@ -61,15 +68,31 @@ defmodule HighWire.SSB.Relations do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
+  @doc "The graph's file, under the app home."
+  @spec store_path() :: String.t()
+  def store_path, do: Path.join(HighWire.home_dir(), "relations.dets")
+
   @impl true
-  def init(_opts) do
+  def init(opts) do
     _ = new_tables()
-    {:ok, %{}}
+    {:ok, %{persist: open_store(Keyword.get(opts, :path, store_path()))}}
   end
 
   @impl true
   def handle_call(:create, _from, state) do
     {:reply, new_tables(), state}
+  end
+
+  @impl true
+  def handle_cast({:persist, rows}, state) do
+    write_store(state, rows)
+    {:noreply, state}
+  end
+
+  @impl true
+  def terminate(_reason, state) do
+    if state.persist, do: close_store()
+    :ok
   end
 
   @doc """
@@ -102,9 +125,10 @@ defmodule HighWire.SSB.Relations do
         ts = timestamp(msg)
         key = {author, contact}
 
+        before = row(key)
+
         row =
-          key
-          |> row()
+          before
           |> named(:following, content["following"], ts)
           |> named(:blocking, content["blocking"], ts)
 
@@ -112,6 +136,10 @@ defmodule HighWire.SSB.Relations do
         # edges, the other walks the edges aimed at it.
         true = :ets.insert(ensure_table(@table), {key, row})
         true = :ets.insert(ensure_table(@incoming), {{contact, author}, row})
+
+        # An edit that moves no edge is already on disk; only the row a
+        # fold changed is written, so a replayed page costs nothing.
+        if row != before, do: persist([{key, row}])
         :ok
 
       _ ->
@@ -353,6 +381,74 @@ defmodule HighWire.SSB.Relations do
     _ = new_table(@table)
     _ = new_table(@incoming)
     :ok
+  end
+
+  # The tables are the read; the file is what a later session reads. The
+  # write happens in this process, so everything on disk has already been
+  # in the tables — a page never sees a row the cache does not.
+  defp persist(rows) do
+    if Process.whereis(__MODULE__), do: GenServer.cast(__MODULE__, {:persist, rows})
+    :ok
+  end
+
+  defp open_store(path) do
+    File.mkdir_p!(Path.dirname(path))
+
+    case :dets.open_file(@dets, [
+           {:file, String.to_charlist(path)},
+           {:type, :set},
+           {:keypos, 1},
+           {:repair, true},
+           {:access, :read_write}
+         ]) do
+      {:ok, @dets} ->
+        load_store()
+        true
+
+      {:error, reason} ->
+        Logger.warning("relations: cannot open #{inspect(path)}: #{inspect(reason)}")
+        false
+    end
+  rescue
+    error ->
+      Logger.warning("relations: cannot open #{inspect(path)}: #{Exception.message(error)}")
+      false
+  end
+
+  # Both indexes come back from the one row: the pair is the key in each.
+  defp load_store do
+    :dets.foldl(
+      fn
+        {{author, contact}, row}, acc when is_binary(author) and is_binary(contact) ->
+          true = :ets.insert(@table, {{author, contact}, row})
+          true = :ets.insert(@incoming, {{contact, author}, row})
+          acc
+
+        _entry, acc ->
+          acc
+      end,
+      :ok,
+      @dets
+    )
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp write_store(%{persist: false}, _rows), do: :ok
+  defp write_store(_state, []), do: :ok
+
+  defp write_store(_state, rows) do
+    :dets.insert(@dets, rows)
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp close_store do
+    _ = :dets.close(@dets)
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   # The owner creates; everyone else asks it to. Reads and writes stay
