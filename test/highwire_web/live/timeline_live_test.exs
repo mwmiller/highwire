@@ -1529,6 +1529,11 @@ defmodule HighWireWeb.TimelineLiveTest do
 
     _html = render_change(view, "search", %{"q" => "needle"})
 
+    # The store's own answer is still on its way here. Wait it out first,
+    # or a late empty fold would land after the planted hits below and
+    # cache that emptiness in their place.
+    wait_for_search_answer(view)
+
     send(
       view.pid,
       {:search_results, "needle",
@@ -1769,7 +1774,7 @@ defmodule HighWireWeb.TimelineLiveTest do
     {:ok, view, _html} = live(conn, "/")
     notify(view, feed_payload([]))
     render_change(view, "search", %{"q" => "needle"})
-    Process.sleep(50)
+    wait_for_search_answer(view)
 
     send(
       view.pid,
@@ -2719,15 +2724,16 @@ defmodule HighWireWeb.TimelineLiveTest do
 
   # A store query runs in its own task, so the answer lands a tick after
   # the change that asked for it. Wait the view out of its searching
-  # state rather than sleeping a fixed span.
-  defp wait_for_search_answer(view, tries \\ 100) do
-    html = render(view)
-
-    if tries > 0 and html =~ "Searching…" do
+  # state rather than sleeping a fixed span, and read that state off the
+  # socket so the wait is only over once the answer has been handled —
+  # a render can lag it. The budget is generous because the suite runs
+  # concurrently.
+  defp wait_for_search_answer(view, tries \\ 500) do
+    if tries > 0 and :sys.get_state(view.pid).socket.assigns.search_state == :pending do
       Process.sleep(10)
       wait_for_search_answer(view, tries - 1)
     else
-      html
+      render(view)
     end
   end
 
