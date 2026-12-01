@@ -490,8 +490,11 @@ defmodule HighWireWeb.ProfileLiveTest do
   describe "the relationship lists" do
     test "the profile shows whom its feed follows and blocks", %{conn: conn} do
       id = @id
-      followed = "@followed=.ed25519"
-      blocked = "@blocked=.ed25519"
+      # Ids of their own: the read model is shared by the async suite, so a
+      # name written for a fixture id here must not be the name another
+      # file writes for its own fixture.
+      followed = "@followed-relations=.ed25519"
+      blocked = "@blocked-relations=.ed25519"
 
       # The pill resolves through the same read model the timeline and the
       # rail use, so a feed the store can name shows that name by its face.
