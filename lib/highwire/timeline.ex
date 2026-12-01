@@ -1104,8 +1104,8 @@ defmodule HighWire.Timeline do
 
     if Sidecar.enabled?() do
       # A new session opens on the feed the last one closed: with the
-      # cached payload in hand the first mount draws rows, names and
-      # avatars while the engine connects, and the window's first
+      # cached first screen in hand the first mount draws rows, names
+      # and avatars while the engine connects, and the window's first
       # payload replaces them wholesale.
       send(self(), :connect)
       {:ok, %{state | messages: cached_messages() || state.messages}}
@@ -2467,7 +2467,7 @@ defmodule HighWire.Timeline do
       per_feed: per,
       follows: length(state.follows),
       acc: length(state.acc),
-      messages: length(state.messages.messages)
+      messages: length(Map.get(state.messages, :messages, []))
     }
   end
 
@@ -2817,7 +2817,9 @@ defmodule HighWire.Timeline do
     # bump — not one per blob (see the blobs.ls tail above).
     state = note_net_activity(state, System.monotonic_time(:millisecond))
     rev = state.blob_rev + 1
-    payload = %{state.messages | blob_rev: rev}
+    # Map.put, not an update: a session that opened on the cached first
+    # screen holds a payload with no revision in it yet.
+    payload = Map.put(state.messages, :blob_rev, rev)
     broadcast_updated(payload)
     {:noreply, %{state | messages: payload, blob_rev: rev, blob_timer: nil}}
   end
@@ -3072,7 +3074,8 @@ defmodule HighWire.Timeline do
       {:noreply, state}
     else
       profiles =
-        state.messages.profiles
+        state.messages
+        |> Map.get(:profiles, %{})
         |> Map.merge(fetched)
         |> Profile.with_names()
 
@@ -3900,10 +3903,10 @@ defmodule HighWire.Timeline do
     end
   end
 
-  # Keep the payload this session last completed, so the next one opens
-  # with rows instead of an empty page. A rebuild writes at most once
-  # every @cache_interval_ms: the write is the whole feed, and the next
-  # restart can only show the last write anyway.
+  # Keep the first screen of the payload this session last completed,
+  # so the next one opens with rows instead of an empty page. A rebuild
+  # writes at most once every @cache_interval_ms: the next restart can
+  # only show the last write anyway.
   defp cache_payload(state, payload) do
     now = System.monotonic_time(:millisecond)
 

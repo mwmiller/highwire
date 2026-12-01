@@ -7,6 +7,10 @@ defmodule HighWire.TimelineCacheTest do
     feed: [%{"key" => "%feed=.sha256", "kind" => :post}],
     messages: [%{"key" => "%message=.sha256", "author" => "@me=.ed25519"}],
     profiles: %{"@me=.ed25519" => %{name: "Me", image: nil}},
+    like_counts: %{"%feed=.sha256" => 2},
+    likes_by: %{"%feed=.sha256" => ["@me=.ed25519"]},
+    index: %{"%feed=.sha256" => "@me=.ed25519"},
+    follows: ["@me=.ed25519"],
     self_id: "@me=.ed25519"
   }
 
@@ -18,76 +22,92 @@ defmodule HighWire.TimelineCacheTest do
       )
 
     on_exit(fn -> File.rm_rf(dir) end)
-    {:ok, path: Path.join(dir, "timeline.cache")}
+
+    {:ok, path: Path.join(dir, "timeline.dets"), name: :timeline_cache_test}
   end
 
-  test "a saved payload reads back", %{path: path} do
-    assert :ok = TimelineCache.save(@payload, path)
-    assert TimelineCache.load(path) == @payload
+  test "the first screen reads back and the search corpus does not", %{path: path, name: name} do
+    pid = start_cache(name, path)
+
+    assert :ok = TimelineCache.save(@payload, name)
+
+    cached = TimelineCache.load(name)
+
+    assert cached.feed == @payload.feed
+    assert cached.profiles == @payload.profiles
+    assert cached.like_counts == @payload.like_counts
+    assert cached.index == @payload.index
+    assert cached.self_id == @payload.self_id
+    assert cached.follows == @payload.follows
+
+    # Search reads its own index; the message corpus is not kept.
+    refute Map.has_key?(cached, :messages)
+    refute Map.has_key?(cached, :likes_by)
+
+    GenServer.stop(pid)
   end
 
-  test "nothing saved reads as nothing", %{path: path} do
-    assert TimelineCache.load(path) == nil
+  test "nothing saved reads as nothing", %{path: path, name: name} do
+    pid = start_cache(name, path)
+    assert TimelineCache.load(name) == nil
+    GenServer.stop(pid)
   end
 
-  test "a file that is not a payload reads as nothing", %{path: path} do
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(path, "not a payload")
-    assert TimelineCache.load(path) == nil
+  test "a cache that is not running answers nothing", %{name: name} do
+    assert TimelineCache.load(name) == nil
   end
 
-  test "a payload from another shape is ignored", %{path: path} do
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(path, :erlang.term_to_binary({0, @payload}))
-    assert TimelineCache.load(path) == nil
+  test "a map without a feed is not saved", %{path: path, name: name} do
+    pid = start_cache(name, path)
+
+    assert :ok = TimelineCache.save(%{self_id: "@me=.ed25519"}, name)
+    assert TimelineCache.load(name) == nil
+
+    GenServer.stop(pid)
   end
 
-  test "private rows and messages are left out of the cache", %{path: path} do
+  test "private rows are left out of the cache", %{path: path, name: name} do
+    pid = start_cache(name, path)
+
     payload = %{
-      feed: [
-        %{
-          kind: :post,
-          msg: %{"key" => "%public=.sha256", "value" => %{"content" => %{"type" => "post"}}}
-        },
-        %{
-          kind: :thread,
-          msg: %{
-            "key" => "%secret=.sha256",
-            "value" => %{"private" => true, "content" => %{"type" => "post"}}
+      @payload
+      | feed: [
+          %{
+            kind: :post,
+            msg: %{"key" => "%public=.sha256", "value" => %{"content" => %{"type" => "post"}}}
           },
-          recent: []
-        },
-        %{
-          kind: :thread,
-          msg: %{"key" => "%mixed=.sha256", "value" => %{"content" => %{"type" => "post"}}},
-          recent: [
-            %{
-              "key" => "%reply=.sha256",
-              "value" => %{
-                "content" => %{"type" => "post", "recps" => ["@peer=.ed25519"]}
+          %{
+            kind: :thread,
+            msg: %{
+              "key" => "%secret=.sha256",
+              "value" => %{"private" => true, "content" => %{"type" => "post"}}
+            },
+            recent: []
+          },
+          %{
+            kind: :thread,
+            msg: %{"key" => "%mixed=.sha256", "value" => %{"content" => %{"type" => "post"}}},
+            recent: [
+              %{
+                "key" => "%reply=.sha256",
+                "value" => %{
+                  "content" => %{"type" => "post", "recps" => ["@peer=.ed25519"]}
+                }
               }
-            }
-          ]
-        }
-      ],
-      messages: [
-        %{
-          "key" => "%secret=.sha256",
-          "value" => %{"private" => true, "content" => %{"type" => "post"}}
-        },
-        %{"key" => "%public=.sha256", "value" => %{"content" => %{"type" => "post"}}}
-      ]
+            ]
+          }
+        ]
     }
 
-    assert :ok = TimelineCache.save(payload, path)
-    cached = TimelineCache.load(path)
+    assert :ok = TimelineCache.save(payload, name)
 
-    assert Enum.map(cached.feed, & &1.msg["key"]) == ["%public=.sha256"]
-    assert Enum.map(cached.messages, & &1["key"]) == ["%public=.sha256"]
+    assert Enum.map(TimelineCache.load(name).feed, & &1.msg["key"]) == ["%public=.sha256"]
+
+    GenServer.stop(pid)
   end
 
-  test "a map without a feed and messages is not saved", %{path: path} do
-    assert :ok = TimelineCache.save(%{self_id: "@me=.ed25519"}, path)
-    refute File.exists?(path)
+  defp start_cache(name, path) do
+    {:ok, pid} = TimelineCache.start_link(name: name, path: path)
+    pid
   end
 end

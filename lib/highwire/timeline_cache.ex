@@ -1,82 +1,105 @@
 defmodule HighWire.TimelineCache do
   @moduledoc """
-  The last complete feed payload on disk, so a new session opens on the
-  feed the last one closed instead of an empty page while the engine
-  boots.
+  The first screen of the last feed, kept in DETS, so a new session opens
+  on the rows the last one closed instead of an empty page while the
+  engine boots.
 
-  The Timeline builds this payload at every finalize and broadcasts it;
-  writing it beside the store means the first mount of the next session
-  has rows, names and avatars to draw before the engine has answered.
-  The cache is not a source of truth: the first payload the window
-  builds replaces it wholesale, exactly as it replaces the empty page.
+  The Timeline builds its full payload at every finalize; only the part
+  the first render needs is kept here — the feed rows, the profiles they
+  name, the like counts, the author index the rows resolve against, the
+  viewer's own id and the follow list the rail reads. The flat message
+  corpus search runs over is not kept: search answers from its own index,
+  and those two thousand projections are most of the file.
 
-  A missing, unreadable or foreign file reads as nothing — that is the
-  safe answer for a cache. The payload is tagged with a version, so a
-  cached shape from another build is ignored rather than shown.
+  The cache is not a source of truth. The first payload the window
+  builds replaces it wholesale, exactly as it replaces the empty page,
+  and a file that is missing or unreadable reads as nothing.
 
-  The cache is only ever the public feed. The store keeps private
-  messages sealed, and a decrypted one reaches a view as a paged reply
+  The cache is also only ever the public feed. The store keeps private
+  messages sealed, and a decrypted one reaches a view as a paged row
   rather than through this payload — but this file is plaintext, so a
-  private row or message is dropped here as well, whatever the caller
-  hands over. Nothing held in the clear is worth a warm start.
+  private row is dropped here as well, whatever the caller hands over.
+
+  One writer, no second copy: the Timeline writes the snapshot through
+  this process and reads it back when it starts. The DETS table is named
+  for the process, so tests can run their own instance beside the
+  application's.
   """
+
+  use GenServer
 
   require Logger
 
-  @version 1
-
-  @doc "The cache file, under the app home."
-  @spec path() :: String.t()
-  def path, do: Path.join(HighWire.home_dir(), "timeline.cache")
-
-  @doc """
-  The last payload saved, or nil when there is nothing usable to show.
-  """
-  @spec load(String.t()) :: map() | nil
-  def load(path \\ path()) do
-    with {:ok, binary} <- File.read(path),
-         {@version, %{feed: feed, messages: messages} = payload} <- decode(binary),
-         true <- is_list(feed) and is_list(messages) do
-      payload
-    else
-      _ -> nil
-    end
+  @doc "Start the cache. `:path` and `:name` override the file and names (tests)."
+  @spec start_link(keyword()) :: GenServer.on_start()
+  def start_link(opts \\ []) do
+    name = Keyword.get(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: name)
   end
 
-  @doc """
-  Save a payload for the next session. Writes beside the file and
-  renames over it, so a reader never sees half a payload.
-  """
-  @spec save(map(), String.t()) :: :ok
-  def save(payload, path \\ path())
+  @doc "The last snapshot saved, or nil when there is nothing usable to show."
+  @spec load(atom()) :: map() | nil
+  def load(server \\ __MODULE__) do
+    if Process.whereis(server), do: GenServer.call(server, :load, 5_000), else: nil
+  end
 
-  def save(%{feed: feed, messages: messages} = payload, path)
-      when is_list(feed) and is_list(messages) do
-    payload = %{
-      payload
-      | feed: Enum.reject(feed, &private?/1),
-        messages: Enum.reject(messages, &private?/1)
+  @doc "Save the first screen of a payload for the next session."
+  @spec save(map(), atom()) :: :ok
+  def save(payload, server \\ __MODULE__) do
+    if Process.whereis(server), do: GenServer.call(server, {:save, payload}, 5_000), else: :ok
+  end
+
+  @impl true
+  def init(opts) do
+    path = Keyword.get(opts, :path, dets_path())
+    table = Keyword.get(opts, :name, __MODULE__)
+
+    state = %{table: table, open?: open?(path, table)}
+
+    drop_legacy_file(path)
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_call(:load, _from, state) do
+    payload =
+      case read(state) do
+        %{feed: feed} = payload when is_list(feed) -> payload
+        _ -> nil
+      end
+
+    {:reply, payload, state}
+  end
+
+  def handle_call({:save, %{feed: feed} = payload}, _from, state) when is_list(feed) do
+    write(state, first_screen(payload))
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:save, _payload}, _from, state), do: {:reply, :ok, state}
+
+  @impl true
+  def terminate(_reason, state) do
+    if state.open?, do: close(state.table)
+    :ok
+  end
+
+  # What the first render reads: the rows, the profiles they name, the
+  # likes and the index the sentences resolve against, the viewer's own
+  # id and the follows the rail lists.
+  defp first_screen(payload) do
+    %{
+      feed: Enum.reject(payload.feed, &private?/1),
+      profiles: Map.get(payload, :profiles, %{}),
+      like_counts: Map.get(payload, :like_counts, %{}),
+      index: Map.get(payload, :index, %{}),
+      self_id: Map.get(payload, :self_id),
+      follows: Map.get(payload, :follows, [])
     }
-
-    binary = :erlang.term_to_binary({@version, payload}, [:compressed])
-    tmp = path <> ".tmp"
-
-    with :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- File.write(tmp, binary),
-         :ok <- File.rename(tmp, path) do
-      :ok
-    else
-      error -> complain(path, error)
-    end
-  rescue
-    error -> complain(path, error)
   end
-
-  def save(_payload, _path), do: :ok
 
   # A feed row holds its head message under `msg` and its newest replies
-  # under `recent`; the flat list holds messages themselves. Any of them
-  # marked private takes the row out of the cache.
+  # under `recent`; either marked private takes the row out of the cache.
   defp private?(%{msg: msg} = row) do
     private_message?(msg) or
       Enum.any?(List.wrap(Map.get(row, :recent)), &private_message?/1)
@@ -96,15 +119,64 @@ defmodule HighWire.TimelineCache do
   defp private_content?(%{"recps" => recps}) when is_list(recps), do: recps != []
   defp private_content?(_), do: false
 
-  defp decode(binary) do
-    :erlang.binary_to_term(binary, [:safe])
+  defp open?(path, table) do
+    File.mkdir_p!(Path.dirname(path))
+
+    case :dets.open_file(table, [
+           {:file, String.to_charlist(path)},
+           {:type, :set},
+           {:keypos, 1},
+           {:repair, true},
+           {:access, :read_write}
+         ]) do
+      {:ok, ^table} ->
+        true
+
+      {:error, reason} ->
+        Logger.warning("timeline cache: cannot open #{inspect(path)}: #{inspect(reason)}")
+        false
+    end
   rescue
-    ArgumentError -> :error
+    error ->
+      Logger.warning("timeline cache: cannot open #{inspect(path)}: #{Exception.message(error)}")
+      false
   end
 
-  # A failed write costs the next session its warm start, not this one.
-  defp complain(path, error) do
-    Logger.debug("timeline cache: cannot write #{inspect(path)}: #{inspect(error)}")
+  defp read(%{open?: false}), do: nil
+
+  defp read(%{table: table}) do
+    case :dets.lookup(table, :snapshot) do
+      [{:snapshot, payload}] when is_map(payload) -> payload
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp write(%{open?: false}, _payload), do: :ok
+
+  defp write(%{table: table}, payload) do
+    :dets.insert(table, {:snapshot, payload})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp close(table) do
+    _ = :dets.close(table)
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # The previous build kept the whole payload in one plain file beside
+  # this one. It is not read again, and it can hold rows this cache would
+  # not keep, so the first start under this shape removes it.
+  defp drop_legacy_file(path) do
+    legacy = Path.join(Path.dirname(path), "timeline.cache")
+    if legacy != path, do: File.rm(legacy)
     :ok
   end
+
+  defp dets_path, do: Path.join(HighWire.home_dir(), "timeline.dets")
 end

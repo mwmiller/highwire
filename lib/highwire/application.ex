@@ -28,6 +28,7 @@ defmodule HighWire.Application do
           HighWire.BlobIndex,
           HighWire.SSB.MessageIndex,
           HighWire.ThreadGraph,
+          HighWire.TimelineCache,
           HighWire.Games.Catalog,
           HighWire.Backgammon.Store,
           HighWire.Chess.Store,
