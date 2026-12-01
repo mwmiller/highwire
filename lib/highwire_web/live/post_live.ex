@@ -431,9 +431,9 @@ defmodule HighWireWeb.PostLive do
     {:noreply, socket |> assign(reply_key: nil) |> save_reply()}
   end
 
-  def handle_event("reply", _params, socket) do
+  def handle_event("reply", params, socket) do
     root = socket.assigns.root
-    body = String.trim(socket.assigns.reply_body)
+    body = params |> posted_body(socket.assigns.reply_body) |> String.trim()
 
     cond do
       root == nil ->
@@ -490,6 +490,11 @@ defmodule HighWireWeb.PostLive do
   # "Replying…" with the button dead under it, so the answer is on its
   # way while the thread keeps answering.
   defp reply_now(socket, root, body) do
+    # The box now holds exactly what went out: the debounced draft can
+    # still be a keystroke behind the text the form posted, and this is
+    # what the answer and the sent-body guard both read.
+    socket = assign(socket, reply_body: body)
+
     # A reply answers the picked reply when the composer was pointed at
     # one, and the thread root otherwise. `branch` names that message, so
     # every client reading the log nests the answer under the message it
@@ -595,6 +600,14 @@ defmodule HighWireWeb.PostLive do
 
     socket
   end
+
+  # The text the form posted. Typing and pressing Reply inside the
+  # debounce window leaves the assigns holding an older copy, so the
+  # press's own body wins; a page with no body field falls back to the
+  # draft it already has.
+  defp posted_body(%{"body" => body}, _draft) when is_binary(body), do: body
+
+  defp posted_body(_params, draft), do: draft
 
   # Whether this draft is the one the reply just sent, arriving late.
   defp echo?(%{assigns: %{reply_sent: sent}}, body) when is_binary(sent),

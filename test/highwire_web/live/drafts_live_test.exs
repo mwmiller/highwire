@@ -82,6 +82,34 @@ defmodule HighWireWeb.DraftsLiveTest do
     assert Drafts.get(@me, Drafts.reply_key(key))["body"] == "the answer"
   end
 
+  test "a reply the debounce did not reach is sent, and its echo is still dropped", %{
+    conn: conn
+  } do
+    key = "%reply-posted=.sha256"
+    {:ok, view, _html} = live(conn, "/post/" <> Base.url_encode64(key, padding: false))
+
+    seed_thread(view, key)
+    # The box and the form's post hold the last keystroke; the debounced
+    # draft still holds the older text.
+    render_change(view, "reply-draft", %{"body" => "the ans"})
+
+    html = view |> form("#reply-form", %{"body" => "the answer"}) |> render_submit()
+    assert html =~ "Replying…"
+
+    send(view.pid, {:reply_done, {:ok, "%sent-posted=.sha256"}})
+    html = render(view)
+
+    assert Drafts.get(@me, Drafts.reply_key(key)) == nil
+    refute html =~ "the answer"
+
+    # The late echo carries the posted text, and is still recognised as
+    # the words just sent rather than written back as a draft.
+    html = render_change(view, "reply-draft", %{"body" => "the answer"})
+
+    assert Drafts.get(@me, Drafts.reply_key(key)) == nil
+    refute html =~ "the answer"
+  end
+
   # Engine off under test, so the post mounts with nothing on screen.
   # Seed the root the reply box answers and the identity its draft
   # belongs to, recording the old values so the next render diffs.
@@ -98,7 +126,7 @@ defmodule HighWireWeb.DraftsLiveTest do
     :sys.replace_state(view.pid, fn state ->
       socket = state.socket
       assigns = socket.assigns
-      values = [root: root, replies: [], not_found: false, self_id: @me]
+      values = [root: root, replies: [], not_found: false, self_id: @me, status: :ok]
 
       changed =
         Enum.reduce(values, assigns.__changed__, fn {key, _value}, acc ->

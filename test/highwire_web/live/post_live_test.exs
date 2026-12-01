@@ -170,6 +170,31 @@ defmodule HighWireWeb.PostLiveTest do
       refute html =~ ~r/disabled=""\s*>\s*Replying…/
     end
 
+    test "a reply is what the form posted, not the draft a debounce left behind", %{
+      conn: conn
+    } do
+      key = Base.url_encode64("%reply-late-draft=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+
+      seed_thread(view, msg(@alice, "%reply-late-draft=.sha256", "the thing"), [],
+        status: :ok,
+        self_id: "@me=.ed25519"
+      )
+
+      # The last keystroke never reached the page: the box holds more than
+      # the draft the assigns know about.
+      render_change(view, "reply-draft", %{"body" => "the ans"})
+
+      html = view |> form("#reply-form", %{"body" => "the answer"}) |> render_submit()
+      assert html =~ "Replying…"
+      refute html =~ "Nothing to reply."
+
+      # The publish was handed the posted text, which is also what the
+      # box keeps when the engine refuses it.
+      _html = wait_for_reply_answer(view)
+      assert :sys.get_state(view.pid).socket.assigns.reply_body == "the answer"
+    end
+
     test "a reply can answer one reply instead of the whole thread", %{conn: conn} do
       alice = @alice
       key = "%reply-pick=.sha256"
