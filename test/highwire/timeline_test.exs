@@ -11,6 +11,7 @@ defmodule HighWire.TimelineTest do
 
   alias HighWire.Chess.Game
   alias HighWire.SSB.Client
+  alias HighWire.SSB.MessageIndex
   alias HighWire.SSB.Profile
   alias HighWire.Timeline
 
@@ -1367,13 +1368,17 @@ defmodule HighWire.TimelineTest do
 
       st = drain_state(contact_ref: nil, status: :ok, client: main, drain_client: dedicated)
 
+      # No cursor from an earlier case: this asserts the first pass of a
+      # store the drain has never read.
+      MessageIndex.clear_cursor("contact")
+
       {:noreply, st} = Timeline.handle_info({:reload, 0}, st)
 
       assert is_reference(st.contact_ref)
       assert st.drain_client == dedicated
 
       assert FakeClient.streams(dedicated) == [
-               {["messagesByType"], [%{"type" => "contact"}]},
+               {["messagesByType"], [%{"type" => "contact", "old" => true}]},
                {["messagesByType"], [%{"type" => "about", "live" => true, "old" => true}]},
                {["messagesByType"], [%{"type" => "delete", "live" => true, "old" => true}]},
                {["messagesByType"], [%{"type" => "post-edit", "live" => true, "old" => true}]},

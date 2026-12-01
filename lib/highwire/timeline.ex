@@ -62,6 +62,7 @@ defmodule HighWire.Timeline do
   alias HighWire.Backgammon
   alias HighWire.Blob
   alias HighWire.Chess
+  alias HighWire.ContactCache
   alias HighWire.Contacts
   alias HighWire.CountWords
 
@@ -972,6 +973,13 @@ defmodule HighWire.Timeline do
     # Timeline restart does not take the graph with it.
     _ = Relations.create()
 
+    # What the last session's contact drain converged — the keys it has
+    # folded, the follow edges they named, the collapsed rows the payload
+    # renders. With these in hand the drain resumes from its cursor
+    # instead of walking and re-folding the store's whole contact
+    # history, which is the fold that used to hold up the first payload.
+    contacts = ContactCache.load()
+
     state = %{
       status: :connecting,
       client: nil,
@@ -990,8 +998,8 @@ defmodule HighWire.Timeline do
       # converged history when a drain re-runs) and the follow edges the
       # rail ranks against, which are one deduplicated pair per
       # relationship.
-      contact_keys: MapSet.new(),
-      contact_edges: MapSet.new(),
+      contact_keys: contacts.keys,
+      contact_edges: contacts.edges,
       # The store-wide contact drain folds into one row per author per
       # direction per spate. That fold is the single most expensive step
       # over the 200k+ edits the drain carries, and running it inside
@@ -1001,7 +1009,7 @@ defmodule HighWire.Timeline do
       # edits touched), and the payload merges the finished rows. The
       # spates carry their own time bounds, so a later edit merges into
       # the spate it belongs to without the messages that formed it.
-      collapsed_contacts: %{by_group: %{}, rows: %{}},
+      collapsed_contacts: %{by_group: contacts.groups, rows: contacts.groups},
       about_ref: nil,
       # True while the about tail's backlog is still arriving: a name
       # taught by the snapshot republishes once, when the sentinel closes
@@ -1259,12 +1267,28 @@ defmodule HighWire.Timeline do
     # later delivery of the same message is filtered as known.
     state =
       if contact?(envelope) do
+        before_edges = state.contact_edges
+
         state = %{
           state
           | contact_keys: MapSet.put(state.contact_keys, envelope["key"]),
             contact_edges: fold_edges(state.contact_edges, [envelope]),
             collapsed_contacts: fold_contacts(state.collapsed_contacts, [envelope])
         }
+
+        # The drain may never fold this one: its key is already known, so
+        # the later delivery is filtered as a repeat. The graph and the
+        # disk learn it here instead, or a follow the reader just made
+        # would read back at them as unknown until the store was walked
+        # again.
+        Relations.fold(envelope)
+        ContactCache.put_keys([envelope["key"]])
+
+        ContactCache.put_edges(
+          MapSet.to_list(MapSet.difference(state.contact_edges, before_edges))
+        )
+
+        ContactCache.put_groups(touched_groups([envelope], state.collapsed_contacts))
 
         # The relationship itself, beside its row: follows and blocked
         # are what the payload carries and what the next reload opens
@@ -2604,6 +2628,11 @@ defmodule HighWire.Timeline do
 
   def handle_info({Client, ref, {:error, reason}}, %{contact_ref: ref} = state) do
     Logger.debug("timeline: contact drain failed: #{inspect(reason)}")
+    # A filtered pass the engine would not answer must not leave the
+    # drain stuck on its cursor: the next pass walks the store, and the
+    # folded keys make the messages it has already seen free.
+    MessageIndex.clear_cursor("contact")
+
     # The connection is torn down with the contact pass — the about
     # pass rode the same one, so its ref dangles too.
     state =
@@ -3476,13 +3505,26 @@ defmodule HighWire.Timeline do
     {client, state} = drain_endpoint(state)
 
     with true <- is_pid(client),
-         {:ok, ref} <- Client.stream(client, ["messagesByType"], [%{"type" => "contact"}], self()) do
+         {:ok, ref} <- Client.stream(client, ["messagesByType"], [contact_args()], self()) do
       %{state | contact_ref: ref, contact_buf: []} |> clear_contact_pass()
     else
       _ -> state
     end
   catch
     _, _ -> state
+  end
+
+  # Where the pass starts. The folded keys and collapsed rows are on
+  # disk, so the store's whole contact history is walked once rather
+  # than on every boot: a cursor means the snapshot carries only what
+  # arrived since the last pass. With no cursor — the first run after
+  # this cache existed — the snapshot carries it all, as before.
+  @doc false
+  def contact_args do
+    case MessageIndex.cursor("contact") do
+      ts when is_integer(ts) -> %{"type" => "contact", "old" => true, "gt" => ts}
+      _ -> %{"type" => "contact", "old" => true}
+    end
   end
 
   # messagesByType("about"): the rail's feed filter and the names/bios the
@@ -3913,8 +3955,10 @@ defmodule HighWire.Timeline do
   defp fold_contact_batch(%{contact_buf: []} = state), do: state
 
   defp fold_contact_batch(state) do
+    buffer = state.contact_buf
+
     fresh =
-      state.contact_buf
+      buffer
       |> Enum.reverse()
       |> Enum.reject(&MapSet.member?(state.contact_keys, &1["key"]))
 
@@ -3923,15 +3967,46 @@ defmodule HighWire.Timeline do
     # graph a profile shows for the feed it is about.
     Enum.each(fresh, &Relations.fold/1)
 
+    edges = fold_edges(state.contact_edges, fresh)
+    collapsed = fold_contacts(state.collapsed_contacts, fresh)
+
+    # What this batch moved is kept as it folds: the keys are what let
+    # the cursor be approximate, the new edges are the ranking's input
+    # next session, and only the directions the batch touched are
+    # rewritten. A boot then starts where this one left off instead of
+    # walking and folding the whole table again.
+    # Keys before the cursor: the cursor is what makes a message
+    # undeliverable again, so it moves only once what it skips is
+    # recorded.
+    ContactCache.put_keys(Enum.map(fresh, & &1["key"]))
+    ContactCache.put_edges(MapSet.to_list(MapSet.difference(edges, state.contact_edges)))
+    ContactCache.put_groups(touched_groups(fresh, collapsed))
+    advance_cursor("contact", buffer)
+
     state = %{
       state
       | contact_buf: [],
         contact_keys: Enum.reduce(fresh, state.contact_keys, &MapSet.put(&2, &1["key"])),
-        contact_edges: fold_edges(state.contact_edges, fresh),
-        collapsed_contacts: fold_contacts(state.collapsed_contacts, fresh)
+        contact_edges: edges,
+        collapsed_contacts: collapsed
     }
 
     Map.put(state, :contact_fresh?, Map.get(state, :contact_fresh?, false) or fresh != [])
+  end
+
+  # The directions a batch re-folded, with the spates they now hold.
+  # Grouping is what `fold_contacts/2` did with the same messages, so
+  # every group here has a row to write.
+  defp touched_groups(fresh, collapsed) do
+    fresh
+    |> group_contacts()
+    |> Map.keys()
+    |> Enum.flat_map(fn group ->
+      case Map.fetch(collapsed.rows, group) do
+        {:ok, spates} -> [{group, spates}]
+        :error -> []
+      end
+    end)
   end
 
   # A pass's "anything folded" marker, written through Map.put so a

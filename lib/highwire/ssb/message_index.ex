@@ -108,6 +108,16 @@ defmodule HighWire.SSB.MessageIndex do
 
   def advance_cursor(_type, _ts), do: :ok
 
+  @doc """
+  Forget a drain's cursor, so its next pass carries the whole store. A
+  filter the engine refuses must not leave a drain resuming from a
+  point it can never ask past.
+  """
+  @spec clear_cursor(binary()) :: :ok
+  def clear_cursor(type) when is_binary(type) do
+    GenServer.call(__MODULE__, {:clear_cursor, type}, 5_000)
+  end
+
   @doc false
   def clear do
     GenServer.call(__MODULE__, :clear, 5_000)
@@ -171,6 +181,14 @@ defmodule HighWire.SSB.MessageIndex do
 
       _ ->
         write(state, [row])
+    end
+
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:clear_cursor, type}, _from, state) do
+    if not Map.get(state, :disabled?, false) do
+      :dets.delete(@table, {:cursor, type})
     end
 
     {:reply, :ok, state}

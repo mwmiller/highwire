@@ -36,6 +36,7 @@ defmodule HighWire.Application do
           HighWire.Contacts,
           HighWire.SSB.Profile,
           HighWire.SSB.Relations,
+          HighWire.ContactCache,
           HighWire.Timeline,
           HighWireWeb.Endpoint
         ]

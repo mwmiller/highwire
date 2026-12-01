@@ -6,6 +6,7 @@ defmodule HighWire.TimelineIndexTest do
   # themselves and never run async.
   use ExUnit.Case, async: false
 
+  alias HighWire.ContactCache
   alias HighWire.SSB.MessageIndex
   alias HighWire.Timeline
 
@@ -26,6 +27,130 @@ defmodule HighWire.TimelineIndexTest do
     content = %{"type" => "post", "text" => "hi"}
     content = if root, do: Map.put(content, "root", root), else: content
     msg(author, key, ts, content)
+  end
+
+  # The store-wide contact pass folds inside the Timeline, so a boot that
+  # re-walks and re-folds the whole table delays the first payload. What a
+  # pass converged is kept on disk, and the pass resumes from its cursor.
+  describe "the contact drain" do
+    test "a folded pass is kept for the next session" do
+      now = 1_700_000_000_000
+      key = "%contact-cache-#{System.unique_integer([:positive])}.sha256"
+
+      envelope = %{
+        "key" => key,
+        "timestamp" => now,
+        "value" => %{
+          "author" => "@cache-a.ed25519",
+          "timestamp" => now,
+          "content" => %{
+            "type" => "contact",
+            "contact" => "@cache-b.ed25519",
+            "following" => true
+          }
+        }
+      }
+
+      ref = make_ref()
+
+      st = %{
+        contact_ref: ref,
+        contact_buf: [],
+        contact_keys: MapSet.new(),
+        contact_edges: MapSet.new(),
+        collapsed_contacts: %{by_group: %{}, rows: %{}},
+        self_id: "@me.ed25519",
+        follows: [],
+        blocked: [],
+        about_ids: MapSet.new(),
+        last_drain_at: nil,
+        status: :loading,
+        pending: %{},
+        gen: 0,
+        reload_timer: nil,
+        done_count: 0,
+        profile_fetching?: false,
+        client: nil
+      }
+
+      {:noreply, st} = Timeline.handle_info({HighWire.SSB.Client, ref, {:item, envelope}}, st)
+      {:noreply, _st} = Timeline.handle_info({HighWire.SSB.Client, ref, :done}, st)
+
+      converged = ContactCache.load()
+
+      assert MapSet.member?(converged.keys, key)
+      assert MapSet.member?(converged.edges, {"@cache-a.ed25519", "@cache-b.ed25519"})
+
+      assert [%{contacts: ["@cache-b.ed25519"], action: :followed}] =
+               converged.groups[{"@cache-a.ed25519", :followed}]
+    end
+
+    test "the drain starts from the last message it folded" do
+      assert Timeline.contact_args() == %{"type" => "contact", "old" => true}
+
+      MessageIndex.advance_cursor("contact", 42)
+
+      assert Timeline.contact_args() == %{"type" => "contact", "old" => true, "gt" => 42}
+    end
+
+    test "a refused pass drops its cursor so the next one walks the store" do
+      MessageIndex.advance_cursor("contact", 42)
+
+      ref = make_ref()
+
+      st = %{
+        contact_ref: ref,
+        contact_buf: [],
+        contact_keys: MapSet.new(),
+        contact_edges: MapSet.new(),
+        collapsed_contacts: %{by_group: %{}, rows: %{}},
+        about_ref: nil,
+        drain_client: nil,
+        last_drain_at: nil,
+        self_id: "@me.ed25519",
+        follows: [],
+        blocked: [],
+        about_ids: MapSet.new(),
+        status: :loading,
+        pending: %{},
+        gen: 0,
+        reload_timer: nil,
+        done_count: 0,
+        profile_fetching?: false,
+        client: nil
+      }
+
+      {:noreply, _st} = Timeline.handle_info({HighWire.SSB.Client, ref, {:error, :refused}}, st)
+
+      assert MessageIndex.cursor("contact") == nil
+      assert Timeline.contact_args() == %{"type" => "contact", "old" => true}
+    end
+
+    test "a boot starts from the graph on disk" do
+      key = "%contact-seeded-#{System.unique_integer([:positive])}.sha256"
+
+      spate = %{
+        key: key,
+        anchor_ts: 10,
+        author: "@seed-a.ed25519",
+        action: :followed,
+        contacts: ["@seed-b.ed25519"],
+        oldest_ts: 10
+      }
+
+      :ok = ContactCache.put_keys([key])
+      :ok = ContactCache.put_edges([{"@seed-a.ed25519", "@seed-b.ed25519"}])
+      :ok = ContactCache.put_groups([{{"@seed-a.ed25519", :followed}, [spate]}])
+
+      :ok = Supervisor.terminate_child(HighWire.Supervisor, Timeline)
+      {:ok, _pid} = Supervisor.restart_child(HighWire.Supervisor, Timeline)
+
+      state = :sys.get_state(Timeline)
+
+      assert MapSet.member?(state.contact_keys, key)
+      assert MapSet.member?(state.contact_edges, {"@seed-a.ed25519", "@seed-b.ed25519"})
+      assert state.collapsed_contacts.rows[{"@seed-a.ed25519", :followed}] == [spate]
+    end
   end
 
   describe "honoured tombstones" do
