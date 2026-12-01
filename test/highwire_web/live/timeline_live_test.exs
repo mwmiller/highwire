@@ -1877,8 +1877,9 @@ defmodule HighWireWeb.TimelineLiveTest do
     {:ok, view, _html} = live(conn, "/")
     render_change(view, "search", %{"q" => "needle"})
 
-    # The index's own (empty) answer lands first; stand in the hits after.
-    Process.sleep(50)
+    # Wait the index's own (empty) answer out first; stand in the hits
+    # after it, or a late fold would land on top of them.
+    wait_for_search_answer(view)
 
     send(
       view.pid,
@@ -1914,7 +1915,7 @@ defmodule HighWireWeb.TimelineLiveTest do
     )
 
     render_change(view, "search", %{"q" => "needle"})
-    Process.sleep(50)
+    wait_for_search_answer(view)
 
     send(
       view.pid,
@@ -1960,7 +1961,7 @@ defmodule HighWireWeb.TimelineLiveTest do
   test "store snippets are a three-line window centred on the query", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
     render_change(view, "search", %{"q" => "needle"})
-    Process.sleep(50)
+    wait_for_search_answer(view)
 
     # match deep in a long body, with distinctive runs on either side
     long =
@@ -1986,7 +1987,7 @@ defmodule HighWireWeb.TimelineLiveTest do
   test "a filtered query centres the snippet on its words", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
     render_change(view, "search", %{"q" => "author:@alice needle"})
-    Process.sleep(50)
+    wait_for_search_answer(view)
 
     # The field names a feed, not text in the post: the window has to
     # centre on the word that is actually there.
@@ -2010,7 +2011,7 @@ defmodule HighWireWeb.TimelineLiveTest do
   test "store snippets open and close on whole words", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
     render_change(view, "search", %{"q" => "needle"})
-    Process.sleep(50)
+    wait_for_search_answer(view)
 
     # the cut lands mid-word on both sides: 140 is inside "alpha", 340 is
     # inside "omega" — the snippet must still carry both words whole
