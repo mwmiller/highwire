@@ -157,7 +157,7 @@ defmodule HighWireWeb.PostLive do
   defp load(socket, raw_key) do
     {status, payload} = Timeline.snapshot()
     post = Timeline.post(raw_key)
-    {root, replies, not_found} = thread(post, socket.assigns)
+    {root, replies, not_found, settled?} = thread(post, socket.assigns)
     relationships = relationships(payload, root, replies)
 
     socket
@@ -182,7 +182,14 @@ defmodule HighWireWeb.PostLive do
       my_likes: Map.get(payload, :my_likes, []),
       self_id: Map.get(payload, :self_id),
       relationships: relationships,
-      thread_sig: thread_sig(payload, root, replies),
+      # A thread we kept rather than replaced leaves its signature where
+      # it was: the next broadcast is another chance at a finished read,
+      # instead of a settled answer that never arrives.
+      thread_sig:
+        if(settled?,
+          do: thread_sig(payload, root, replies),
+          else: Map.get(socket.assigns, :thread_sig)
+        ),
       blob_rev: Map.get(payload, :blob_rev, 0)
     )
     |> request_missing_profiles()
@@ -196,11 +203,30 @@ defmodule HighWireWeb.PostLive do
   # on every broadcast. So a nil keeps what we are showing, and
   # not-found stands only when there is nothing to keep.
   defp thread(nil, %{root: root} = assigns) when not is_nil(root) do
-    {root, Map.get(assigns, :replies, []), false}
+    {root, Map.get(assigns, :replies, []), false, true}
   end
 
-  defp thread(nil, _assigns), do: {nil, [], true}
-  defp thread(post, _assigns), do: {post.root, post.replies || [], false}
+  defp thread(nil, _assigns), do: {nil, [], true, true}
+
+  # A thread read that never finished is not news about this thread: the
+  # engine is folding the reply we just published, or the read model is
+  # between reloads, and drawing what it did answer drops replies already
+  # on screen and seats the rest against a chain it did not finish — the
+  # answer lands at the end of the thread, then jumps under its parent on
+  # the next read. Keep the thread we are showing; a finished read, which
+  # follows on the broadcasts that end the fold, replaces it.
+  defp thread(%{complete: false, root: %{"key" => key} = root} = post, %{
+         root: %{"key" => key},
+         replies: replies
+       })
+       when is_list(replies) do
+    case replies do
+      [] -> {root, post.replies || [], false, true}
+      kept -> {root, kept, false, false}
+    end
+  end
+
+  defp thread(post, _assigns), do: {post.root, post.replies || [], false, true}
 
   # The reader's standing with everyone this thread shows. One read of the
   # store's incoming edges for the whole page, the same trade the feed

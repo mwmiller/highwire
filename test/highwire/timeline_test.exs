@@ -2718,6 +2718,24 @@ defmodule HighWire.TimelineTest do
       assert post.root["key"] == "%r=.sha256"
       assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256"]
       assert Enum.map(post.replies, & &1.thread_depth) == [0]
+      assert post.complete
+    end
+
+    test "a thread read that never finishes is reported as unfinished" do
+      # Right after a reply is published the engine can still be folding
+      # it, and a stream that goes quiet answers with part of the thread.
+      # The page must be able to tell that from the whole of it: a reply
+      # seated against a chain that stops short lands in the wrong place.
+      [root, reply | _] = fork_window()
+      {:ok, client} = GhostClient.start_link(nil)
+      st = %{client: client, messages: %{messages: [root, reply]}}
+
+      {:reply, post, _st} =
+        Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
+
+      assert post.root["key"] == "%r=.sha256"
+      refute post.complete
+      assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256"]
     end
 
     test "a row and its thread page count the same replies" do

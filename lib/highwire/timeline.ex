@@ -605,8 +605,15 @@ defmodule HighWire.Timeline do
   instead of the thread's head are read the same way. `parent_key/1` is
   the one place that answers which message a reply answers, so depth and
   seating agree however deep the chain runs.
+
+  `complete` says whether the engine's thread view answered in full. A
+  read that ran out of its budget answers with the replies it had, which
+  is a partial thread: the messages are real, but the chain a reply
+  seats against may be missing, so a viewer should keep what it is
+  already showing rather than replace it with this.
   """
-  @spec post(binary()) :: %{root: map(), replies: [map()], focus: binary() | nil} | nil
+  @spec post(binary()) ::
+          %{root: map(), replies: [map()], focus: binary() | nil, complete: boolean()} | nil
   def post(key) when is_binary(key) do
     case Process.whereis(__MODULE__) do
       nil ->
@@ -1926,9 +1933,14 @@ defmodule HighWire.Timeline do
 
       named ->
         root = resolve_root(state, window, key, named)
-        replies = post_replies(state, window, root["key"], [named, root])
+        {replies, complete?} = post_replies(state, window, root["key"], [named, root])
 
-        %{root: root, replies: replies, focus: thread_focus(root, replies, named)}
+        %{
+          root: root,
+          replies: replies,
+          focus: thread_focus(root, replies, named),
+          complete: complete?
+        }
     end
   end
 
@@ -2029,15 +2041,18 @@ defmodule HighWire.Timeline do
   # but this page does hold is still part of the thread, and the feed row
   # that promised it must not open on a page without it.
   defp post_replies(state, window, root_key, known) do
-    replies = thread_replies(state.client, window, root_key)
+    {replies, complete?} = thread_replies(state.client, window, root_key)
 
     chain = Enum.uniq_by(replies ++ known ++ window, & &1["key"])
     seated = attach_forks(replies, chain, root_key)
     by_key = Map.new(chain ++ seated, &{&1["key"], &1})
 
-    seated
-    |> Enum.uniq_by(& &1["key"])
-    |> Enum.map(&Map.put(&1, :thread_depth, hops_to_root(&1, by_key, root_key, 0)))
+    replies =
+      seated
+      |> Enum.uniq_by(& &1["key"])
+      |> Enum.map(&Map.put(&1, :thread_depth, hops_to_root(&1, by_key, root_key, 0)))
+
+    {replies, complete?}
   end
 
   # The thread's replies, as the page lists them: one row per message and
@@ -2045,6 +2060,12 @@ defmodule HighWire.Timeline do
   # replies, which the page would draw a second time as a depth-0 reply and
   # count as one; the fallback window never holds it. A repeated key is the
   # same message, not another reply.
+  #
+  # The second element says whether the view answered in full. Only a
+  # finished stream counts: a budget that ran out mid-stream, or a view
+  # that would not open, leaves the local window's replies, which are
+  # whatever one end of the thread this process holds — real messages, but
+  # not the whole thread to seat against.
   defp thread_replies(client, window, root_key) do
     local = window_replies(window, root_key)
 
@@ -2055,11 +2076,11 @@ defmodule HighWire.Timeline do
     budget = if known?, do: @thread_view_wait_ms, else: @thread_view_wait_unknown_ms
 
     case fetch_thread(client, root_key, budget) do
-      list when is_list(list) and list != [] ->
-        Enum.reject(list, &(&1["key"] == root_key))
+      {:ok, list} when list != [] ->
+        {Enum.reject(list, &(&1["key"] == root_key)), true}
 
       _ ->
-        local
+        {local, false}
     end
   end
 
@@ -2133,10 +2154,10 @@ defmodule HighWire.Timeline do
   end
 
   # Every reply in the thread, causal order (silkpurse_thread sorts with
-  # a real topological pass), ending at the {sync: true} sentinel. nil on
-  # transport error so the caller falls back to the window; [] is a real
-  # "no replies here" that may just mean the backlinks view is still
-  # building, which is also when the window knows more.
+  # a real topological pass), ending at the {sync: true} sentinel.
+  # `{:ok, list}` is a finished answer; `:unfinished` is one the budget cut
+  # short or that never opened, and the caller decides what a partial
+  # thread is worth.
   defp fetch_thread(client, root_key, budget) do
     if is_pid(client) and Process.alive?(client) do
       case Client.stream(
@@ -2146,26 +2167,28 @@ defmodule HighWire.Timeline do
              self()
            ) do
         {:ok, ref} -> drain_thread(ref, [], deadline(budget))
-        _ -> nil
+        _ -> :unfinished
       end
     else
-      nil
+      :unfinished
     end
   catch
-    _, _ -> nil
+    _, _ -> :unfinished
   end
 
   # The budget is for the whole read, not each frame: an engine that
   # dribbles items without ever closing the stream would otherwise hold
-  # the page for the budget per message.
+  # the page for the budget per message. A stream still open when it runs
+  # out is not the thread — it is as much of the thread as arrived, so it
+  # is reported as unfinished rather than passed off as the whole.
   defp drain_thread(ref, acc, deadline) do
     receive do
-      {Client, ^ref, {:item, %{"sync" => true}}} -> Enum.reverse(acc)
+      {Client, ^ref, {:item, %{"sync" => true}}} -> {:ok, Enum.reverse(acc)}
       {Client, ^ref, {:item, msg}} -> drain_thread(ref, [msg | acc], deadline)
-      {Client, ^ref, :done} -> Enum.reverse(acc)
-      {Client, ^ref, {:error, _}} -> nil
+      {Client, ^ref, :done} -> {:ok, Enum.reverse(acc)}
+      {Client, ^ref, {:error, _}} -> :unfinished
     after
-      max(deadline - System.monotonic_time(:millisecond), 0) -> Enum.reverse(acc)
+      max(deadline - System.monotonic_time(:millisecond), 0) -> :unfinished
     end
   end
 
