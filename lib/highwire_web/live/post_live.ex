@@ -202,11 +202,11 @@ defmodule HighWireWeb.PostLive do
   # timed out reads as "this post was deleted", and a reload here runs
   # on every broadcast. So a nil keeps what we are showing, and
   # not-found stands only when there is nothing to keep.
-  defp thread(nil, %{root: root} = assigns) when not is_nil(root) do
+  def thread(nil, %{root: root} = assigns) when not is_nil(root) do
     {root, Map.get(assigns, :replies, []), false, true}
   end
 
-  defp thread(nil, _assigns), do: {nil, [], true, true}
+  def thread(nil, _assigns), do: {nil, [], true, true}
 
   # A thread read that never finished is not news about this thread: the
   # engine is folding the reply we just published, or the read model is
@@ -215,18 +215,22 @@ defmodule HighWireWeb.PostLive do
   # answer lands at the end of the thread, then jumps under its parent on
   # the next read. Keep the thread we are showing; a finished read, which
   # follows on the broadcasts that end the fold, replaces it.
-  defp thread(%{complete: false, root: %{"key" => key} = root} = post, %{
-         root: %{"key" => key},
-         replies: replies
-       })
-       when is_list(replies) do
+  #
+  # Public (with @doc false) for direct tests: the decision is pure, and
+  # the engine's thread read cannot be made to answer short under test.
+  @doc false
+  def thread(%{complete: false, root: %{"key" => key} = root} = post, %{
+        root: %{"key" => key},
+        replies: replies
+      })
+      when is_list(replies) do
     case replies do
       [] -> {root, post.replies || [], false, true}
       kept -> {root, kept, false, false}
     end
   end
 
-  defp thread(post, _assigns), do: {post.root, post.replies || [], false, true}
+  def thread(post, _assigns), do: {post.root, post.replies || [], false, true}
 
   # The reader's standing with everyone this thread shows. One read of the
   # store's incoming edges for the whole page, the same trade the feed

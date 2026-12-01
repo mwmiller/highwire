@@ -4,6 +4,7 @@ defmodule HighWireWeb.PostLiveTest do
   import Phoenix.LiveViewTest
 
   alias HighWireWeb.Components.Heart
+  alias HighWireWeb.PostLive
 
   @alice "@vkdMlsuBgzzo5eLS3LZLdqnBpZ26OauJOMIq9gQ2E7E=.ed25519"
 
@@ -50,6 +51,44 @@ defmodule HighWireWeb.PostLiveTest do
       assert assigns.root == root
       refute assigns.not_found
       assert render(view) =~ "seedkeep"
+    end
+  end
+
+  describe "a thread read that did not finish" do
+    test "keeps the thread already drawn instead of replacing it" do
+      drawn = msg(@alice, "%keep-drawn=.sha256", "already here")
+      partial = msg(@alice, "%keep-drawn-partial=.sha256", "cut short")
+
+      post = %{
+        root: msg(@alice, "%keep-drawn-root=.sha256", "the post"),
+        replies: [partial],
+        focus: nil,
+        complete: false
+      }
+
+      # The read answered one reply of a chain it did not finish. The page
+      # keeps what it shows and reports the read as unfinished — which is
+      # what leaves its thread signature alone, so the broadcasts that end
+      # the fold get another read rather than being taken as settled.
+      assert PostLive.thread(post, %{root: post.root, replies: [drawn]}) ==
+               {post.root, [drawn], false, false}
+    end
+
+    test "draws the replies it did answer when the page has none yet" do
+      partial = msg(@alice, "%nothing-drawn-partial=.sha256", "cut short")
+
+      post = %{
+        root: msg(@alice, "%nothing-drawn-root=.sha256", "the post"),
+        replies: [partial],
+        focus: nil,
+        complete: false
+      }
+
+      # A thread mounted before its read finished has nothing to keep, so
+      # it draws what the read answered: a partial chain on screen beats
+      # an empty one, and the finished read that follows replaces it.
+      assert PostLive.thread(post, %{root: post.root, replies: []}) ==
+               {post.root, [partial], false, true}
     end
   end
 
