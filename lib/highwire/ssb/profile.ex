@@ -43,15 +43,38 @@ defmodule HighWire.SSB.Profile do
 
   alias HighWire.Avatar, as: Ident
 
+  use GenServer
+
   @table __MODULE__
 
   @type profile :: %{name: binary() | nil, image: binary() | nil, description: binary() | nil}
   @type profiles :: %{optional(binary()) => profile()}
 
+  @doc false
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @impl true
+  def init(_opts) do
+    _ = new_table()
+    {:ok, %{}}
+  end
+
+  @impl true
+  def handle_call(:create, _from, state) do
+    {:reply, new_table(), state}
+  end
+
   @doc """
-  Create the table when it is not up yet. The Timeline calls this from
-  its init so the writer owns the table; writes also self-heal, so a
-  read model whose table is gone rebuilds on the next payload.
+  Make sure the table is up. The supervised process owns it, so a caller
+  that finds it missing asks that process rather than making a table of
+  its own: an entry written through a caller-owned table would disappear
+  with that caller (a test case, or a Timeline restarted per case). Only
+  when nothing supervises the module — a bare script, or a module loaded
+  without the app — does the caller create the table itself. Writes also
+  self-heal, so a read model whose table is gone rebuilds on the next
+  payload.
   """
   @spec create() :: :ok
   def create do
@@ -323,7 +346,26 @@ defmodule HighWire.SSB.Profile do
     ArgumentError -> nil
   end
 
+  # The owner creates; everyone else asks it to. Reads and writes stay
+  # direct ETS calls, so the read model costs no round trip once the
+  # table is there.
   defp ensure_table do
+    case :ets.whereis(@table) do
+      :undefined -> owner_table()
+      _tid -> @table
+    end
+  end
+
+  defp owner_table do
+    case Process.whereis(__MODULE__) do
+      nil -> new_table()
+      _pid -> GenServer.call(__MODULE__, :create)
+    end
+  end
+
+  # Only the owner runs this — from its init and its `:create` call. A
+  # second caller that lost the race lands on the existing table.
+  defp new_table do
     :ets.new(@table, [:named_table, :public, read_concurrency: true])
     @table
   rescue

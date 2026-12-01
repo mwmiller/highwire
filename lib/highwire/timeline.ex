@@ -945,8 +945,9 @@ defmodule HighWire.Timeline do
 
     # The rail and the identity page read profiles synchronously, with
     # no process to ask, so every payload shadows into Profile's ETS
-    # table first. Creating it here means the writer owns it for the
-    # whole life of this process.
+    # table first. That table belongs to the supervised Profile process,
+    # not to this one, so it outlives a Timeline restart — or a test
+    # case that stops the Timeline it started.
     _ = Profile.create()
 
     # Whom each feed follows and blocks: the contact pass leaves its
