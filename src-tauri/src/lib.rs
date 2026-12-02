@@ -512,8 +512,30 @@ fn macos_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
         .map(std::path::Path::to_path_buf)
 }
 
+// WKWebView reads "Check Spelling While Typing" from the app's user
+// defaults when it creates its editor, and a fresh install has the key
+// absent, which reads as off: no misspelled word is ever underlined,
+// whatever the page's spellcheck attribute says. Seed it once, before any
+// window exists (a setup hook is too late, the webview is already built),
+// and leave an existing value alone so turning it off sticks. Windows and
+// Linux need no equivalent: WebView2 uses the OS checker, WebKitGTK ships
+// enabled with the locale's Enchant dictionary.
+#[cfg(target_os = "macos")]
+fn configure_spellcheck() {
+    use objc2_foundation::{NSString, NSUserDefaults};
+
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = NSString::from_str("WebContinuousSpellCheckingEnabled");
+    if defaults.objectForKey(&key).is_none() {
+        defaults.setBool_forKey(true, &key);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    configure_spellcheck();
+
     let backend_pid: Arc<Mutex<Option<i32>>> = Arc::new(Mutex::new(None));
     let exit_pid = backend_pid.clone();
     tauri::Builder::default()
