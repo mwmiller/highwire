@@ -1767,11 +1767,11 @@ defmodule HighWireWeb.TimelineLive do
               class="border-b border-edge px-4 py-3"
             >
               <div class="flex gap-3">
-                <Avatar.avatar
+                <Avatar.face
                   :if={@self_id}
                   id={@self_id}
+                  profiles={@profiles}
                   size={40}
-                  image={image_of(@self_id, @profiles)}
                   rev={@blob_rev}
                   class="mt-0.5 shrink-0"
                 />

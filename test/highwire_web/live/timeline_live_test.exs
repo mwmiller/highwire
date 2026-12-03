@@ -257,6 +257,13 @@ defmodule HighWireWeb.TimelineLiveTest do
     assert html =~ "half a thought"
   end
 
+  test "the composer's avatar opens my profile", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    html = notify(view, feed_payload([], self_id: "@me=.ed25519"))
+
+    assert html =~ ~s(href="/profile?id=%40me%3D.ed25519")
+  end
+
   test "blank publish is rejected locally", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 
@@ -2744,9 +2751,10 @@ defmodule HighWireWeb.TimelineLiveTest do
     :sys.get_state(view.pid).socket.assigns.search_q_kicked
   end
 
-  # Mirrors the payload's search projection: only key, author and the
-  # post text's type/root survive the wire — plus the few extra fields
-  # each event type's sentence is built from. Search reads nothing else.
+  # Mirrors the payload's search projection: only key, author, the stamp
+  # and the post text's type/root survive the wire — plus the few extra
+  # fields each event type's sentence is built from. Search reads nothing
+  # else.
   defp slim(msg) do
     c = msg["value"]["content"]
     base = ["type", "text", "root", "fork"]
