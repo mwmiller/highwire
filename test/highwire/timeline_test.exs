@@ -551,6 +551,33 @@ defmodule HighWire.TimelineTest do
       assert row.root_key == "%root.sha256"
     end
 
+    test "a structured mention marks the row without the key in its text" do
+      root =
+        msg("@alice", "%root.sha256", 1_000, %{
+          "type" => "post",
+          "text" => "hey @dtBy, look at this",
+          "mentions" => [%{"link" => "@dtBy=.ed25519", "name" => "dtBy"}]
+        })
+
+      assert [row] = Timeline.build_feed([root], "@dtBy=.ed25519", %{})
+      assert row.mentioned?
+    end
+
+    test "a mention of a message or a blob is not a mention of us" do
+      root =
+        msg("@alice", "%root.sha256", 1_000, %{
+          "type" => "post",
+          "text" => "quoting a post",
+          "mentions" => [
+            %{"link" => "%other.sha256"},
+            %{"link" => "&blob.sha256"}
+          ]
+        })
+
+      assert [row] = Timeline.build_feed([root], "@dtBy=.ed25519", %{})
+      refute row.mentioned?
+    end
+
     test "root likes count once when the root sits in the window" do
       root = post("@alice", "%root.sha256", 1_000)
       reply = post("@bob", "%reply.sha256", 2_000, "%root.sha256")
@@ -3820,6 +3847,24 @@ defmodule HighWire.TimelineTest do
       assert row.replies == 3
       # activity follows the newest reply, not the root's own time
       assert row.activity == 4_000
+    end
+
+    test "a thread the mentions feed returned is marked even when its root names no one" do
+      root =
+        msg("@a=.ed25519", "%root=.sha256", 1_000, %{
+          "type" => "post",
+          "text" => "a plain root; the mention is a reply"
+        })
+
+      item = %{
+        "key" => root["key"],
+        "value" => root["value"],
+        "timestamp" => 1_000,
+        "totalReplies" => 4
+      }
+
+      row = Timeline.root_row(item, "@me=.ed25519", false, nil, true)
+      assert row.mentioned?
     end
 
     test "caps recent at the newest three" do

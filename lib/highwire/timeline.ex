@@ -1816,8 +1816,12 @@ defmodule HighWire.Timeline do
 
     if is_pid(state.client) and Process.alive?(state.client) do
       case Client.stream(state.client, ["patchwork", feed, "roots"], [props], self()) do
-        {:ok, ref} -> settle_page("#{feed} roots", roots_page(ref, state, self_id, private?))
-        other -> {page_error("#{feed} roots", {:stream, other}), state}
+        {:ok, ref} ->
+          mentioned? = feed == "mentionsFeed"
+          settle_page("#{feed} roots", roots_page(ref, state, self_id, private?, mentioned?))
+
+        other ->
+          {page_error("#{feed} roots", {:stream, other}), state}
       end
     else
       {{:error, :offline}, state}
@@ -1826,7 +1830,7 @@ defmodule HighWire.Timeline do
     kind, reason -> {page_raised("#{feed} roots", kind, reason), state}
   end
 
-  defp roots_page(ref, state, self_id, private?) do
+  defp roots_page(ref, state, self_id, private?, mentioned?) do
     # How the stream ended travels with the frames: `:done` is the
     # engine saying the history is spent, while a timeout or an error
     # frame says only that this attempt failed — the rows alone cannot
@@ -1859,7 +1863,7 @@ defmodule HighWire.Timeline do
 
         rows =
           Enum.map(items, fn item ->
-            row = root_row(item, self_id, private?, Map.get(counts, item["key"]))
+            row = root_row(item, self_id, private?, Map.get(counts, item["key"]), mentioned?)
             Map.put(row, :likes, Map.get(like_counts, item["key"], row.likes))
           end)
 
@@ -5143,8 +5147,14 @@ defmodule HighWire.Timeline do
   # rollup, which is the only total left for a thread the window cannot
   # hold whole. The post page counts the same model, so the row and the
   # page cannot disagree over a thread the window carries.
+  #
+  # `mentioned?` comes from the view the row was fetched for: the
+  # engine's mentionsFeed returns threads where any message names the
+  # owner — including a reply this summary does not carry — so
+  # membership in that feed is the answer, with the root's own text as
+  # the fallback for every other view.
   @doc false
-  def root_row(item, self_id, private?, count \\ nil) do
+  def root_row(item, self_id, private?, count \\ nil, mentioned? \\ false) do
     msg = %{
       "key" => item["key"],
       "value" => item["value"],
@@ -5180,7 +5190,7 @@ defmodule HighWire.Timeline do
         recent,
         self_id: self_id,
         rooted: true,
-        mentioned?: mentions_self?(msg, self_id)
+        mentioned?: mentioned? or mentions_self?(msg, self_id)
       )
 
     if private?, do: Map.put(row, :private?, true), else: row
@@ -5196,16 +5206,27 @@ defmodule HighWire.Timeline do
   defp maybe_cons(nil, list), do: list
   defp maybe_cons(head, list), do: [head | list]
 
-  # Names us anywhere in the post's raw text (markdown link targets
-  # include the full id, e.g. [@dtBy](@DgsA...=.ed25519)).
+  # Names us anywhere in the post: its raw text (markdown link targets
+  # include the full id, e.g. [@dtBy](@DgsA...=.ed25519)) or the
+  # structured `mentions` list, where other clients put the link and
+  # leave the text as the name alone. The engine's mentionsFeed already
+  # keys on that list; matching it here keeps the tab's row filter from
+  # dropping what the feed returns.
   defp mentions_self?(msg, self_id) when is_binary(self_id) do
-    case content(msg)["text"] do
-      text when is_binary(text) -> String.contains?(text, self_id)
-      _ -> false
-    end
+    c = content(msg)
+    text_mentions?(c["text"], self_id) or listed_mention?(c["mentions"], self_id)
   end
 
   defp mentions_self?(_msg, _self_id), do: false
+
+  defp text_mentions?(text, self_id) when is_binary(text), do: String.contains?(text, self_id)
+  defp text_mentions?(_text, _self_id), do: false
+
+  defp listed_mention?(links, self_id) when is_list(links) do
+    Enum.any?(links, &match?(%{"link" => ^self_id}, &1))
+  end
+
+  defp listed_mention?(_links, _self_id), do: false
 
   # The thread a message belongs to, following get-root.js: posts → root,
   # rootless posts → their own key (so a thread with replies yields ONE
