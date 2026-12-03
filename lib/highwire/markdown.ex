@@ -29,6 +29,14 @@ defmodule HighWire.Markdown do
   # 31 minutes, in milliseconds.
   @ttl_ms 1_860_000
 
+  # No legitimate post is bigger than the engine's own 8 KiB message cap, so
+  # an oversized body is not parsed at all.
+  @max_bytes 8_192
+
+  # comrak is quick on a post-sized body, but pathological input is not:
+  # these bound the parse, and a tripped budget renders the body as text.
+  @budget [parse_time: 25, parse_memory: 4_000_000]
+
   @extension [table: true, strikethrough: true, autolink: true, shortcodes: true]
   @render [unsafe: false, hardbreaks: true]
 
@@ -40,11 +48,16 @@ defmodule HighWire.Markdown do
 
   @doc """
   Render a post body to safe HTML. Options: `blob_rev` (integer) busts
-  `?v=` caches on local blob image URLs.
+  `?v=` caches on local blob image URLs; `limit` (bytes) and `budget`
+  ([parse_time: ms, parse_memory: bytes]) override the parse guard.
   """
   @spec to_html(String.t(), keyword()) :: String.t()
   def to_html(body, opts \\ []) when is_binary(body) do
-    render(body, Keyword.get(opts, :blob_rev))
+    if byte_size(body) > Keyword.get(opts, :limit, @max_bytes) do
+      plain_text(body)
+    else
+      render(body, Keyword.get(opts, :blob_rev), Keyword.get(opts, :budget, @budget))
+    end
   end
 
   @doc """
@@ -68,20 +81,44 @@ defmodule HighWire.Markdown do
   # broadcast, and the comrak pass is the expensive part. The cache is
   # bounded by bytes and entries expire, so a stale `rev`'d body does
   # not linger.
-  defmemop render(body, rev), expires_in: @ttl_ms do
-    ctx = %{rev: rev, in_link: false}
+  defmemop render(body, rev, budget), expires_in: @ttl_ms do
+    case MDEx.parse_document(body, extension: @extension, budget: budget) do
+      {:ok, doc} ->
+        ctx = %{rev: rev, in_link: false}
 
-    body
-    |> MDEx.parse_document!(extension: @extension)
-    |> walk_document(ctx)
-    |> MDEx.to_html!(render: @render)
-    |> String.replace("<!-- raw HTML omitted -->", "")
-    |> String.replace("<img ", ~s|<img loading="lazy" onerror="this.remove()" |)
-    |> media_players(rev)
-    # comrak drops node attrs on links, so target/rel are injected on
-    # render. http(s) only: mailto and local links stay in-app.
-    |> String.replace(~s|<a href="https://|, ~s|<a target="_blank" rel="noopener" href="https://|)
-    |> String.replace(~s|<a href="http://|, ~s|<a target="_blank" rel="noopener" href="http://|)
+        doc
+        |> walk_document(ctx)
+        |> MDEx.to_html!(render: @render)
+        |> String.replace("<!-- raw HTML omitted -->", "")
+        |> String.replace("<img ", ~s|<img loading="lazy" onerror="this.remove()" |)
+        |> media_players(rev)
+        # comrak drops node attrs on links, so target/rel are injected on
+        # render. http(s) only: mailto and local links stay in-app.
+        |> String.replace(
+          ~s|<a href="https://|,
+          ~s|<a target="_blank" rel="noopener" href="https://|
+        )
+        |> String.replace(
+          ~s|<a href="http://|,
+          ~s|<a target="_blank" rel="noopener" href="http://|
+        )
+
+      {:error, _exceeded} ->
+        plain_text(body)
+    end
+  end
+
+  # A body the parser will not take is still shown: its text, escaped, so
+  # it cannot smuggle markup in.
+  defp plain_text(body) do
+    escaped =
+      body
+      |> String.replace("&", "&amp;")
+      |> String.replace("<", "&lt;")
+      |> String.replace(">", "&gt;")
+      |> String.replace("\n", "<br />\n")
+
+    "<p>" <> escaped <> "</p>\n"
   end
 
   defp walk_document(%Document{nodes: nodes} = doc, ctx) do

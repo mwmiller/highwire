@@ -200,6 +200,28 @@ defmodule HighWire.MarkdownTest do
     end
   end
 
+  describe "the parse guard" do
+    test "a body past the byte limit is shown as text, never parsed" do
+      body = String.duplicate("**bold** <script>alert(1)</script>\n", 300)
+      assert byte_size(body) > 8_192
+
+      html = Markdown.to_html(body)
+
+      refute html =~ "<strong>"
+      refute html =~ "<script"
+      assert html =~ "&lt;script&gt;"
+      assert html =~ "<br />"
+    end
+
+    test "a body that runs past its parse budget is shown as text" do
+      html = Markdown.to_html("**bold** and <script>x</script>", budget: [parse_memory: 1])
+
+      refute html =~ "<strong>"
+      assert html =~ "**bold**"
+      assert html =~ "&lt;script&gt;"
+    end
+  end
+
   describe "shortcodes" do
     test "emoji shortcodes render" do
       assert Markdown.to_html(":smile:") =~ "😄"
