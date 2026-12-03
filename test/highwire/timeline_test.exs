@@ -1156,7 +1156,9 @@ defmodule HighWire.TimelineTest do
 
       # The head the fold resolved rides with each message, so the tab can
       # place a message in its row without walking a chain it may not hold.
-      assert %{"root_key" => "%p=.sha256"} =
+      # The stamp rides too: this copy is what a thread on the post page
+      # ages by.
+      assert %{"root_key" => "%p=.sha256", "value" => %{"timestamp" => 5_000}} =
                Enum.find(st.messages.messages, &(&1["key"] == "%p=.sha256"))
 
       # then the drain lands

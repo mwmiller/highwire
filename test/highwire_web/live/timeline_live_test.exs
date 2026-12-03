@@ -2764,6 +2764,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       "key" => msg["key"],
       "value" => %{
         "author" => msg["value"]["author"],
+        "timestamp" => msg["value"]["timestamp"],
         "content" => Map.take(c, base ++ fields)
       }
     }

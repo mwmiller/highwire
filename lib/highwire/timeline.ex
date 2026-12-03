@@ -5992,6 +5992,8 @@ defmodule HighWire.Timeline do
       "key" => msg["key"],
       "value" => %{
         "author" => msg["value"]["author"],
+        # The post viewer also draws a thread from this copy: the stamp stays.
+        "timestamp" => msg["value"]["timestamp"],
         "content" => Map.take(c, base ++ fields)
       }
     }
