@@ -89,7 +89,7 @@ defmodule HighWire.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:excon, "~> 4.1"},
-      {:mdex, "~> 0.14.2"},
+      {:mdex, "~> 0.15.0"},
       {:memoize, "~> 1.4"},
       {:libgraph, "~> 0.17"},
       # enacl tracks Moid's moid-v1.1.1 maintenance branch (the same
