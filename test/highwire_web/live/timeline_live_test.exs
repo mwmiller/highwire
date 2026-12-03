@@ -169,20 +169,6 @@ defmodule HighWireWeb.TimelineLiveTest do
     refute html =~ "Finding…"
   end
 
-  test "the header Profile link opens your own profile page", %{conn: conn} do
-    me = "@me=.ed25519"
-
-    {:ok, view, html} = live(conn, "/")
-    # No identity known yet — the link has nothing to point at.
-    refute html =~ "Your profile"
-
-    html = notify(view, feed_payload([], self_id: me))
-    assert html =~ ~s(title="Your profile")
-    assert html =~ ~s(href="/profile?id=#{URI.encode_www_form(me)}")
-    # The tab button is gone; the header offers navigation, not a feed view.
-    refute html =~ ~s(phx-value-v="profile")
-  end
-
   test "the contacts rail caps the list and offers to expand it", %{conn: conn} do
     follows = for i <- 1..20, do: "@contact#{i}:.ed25519"
     # the draw HighWire.Contacts would hold for this list: seven of the twenty

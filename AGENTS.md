@@ -54,5 +54,5 @@
   `:dev`, drop it from a release, or propose either.
 
 - **There is no Following feed.** The timeline reads Public, Private,
-  Participating, Profile and Mentions. A feed of only the people you follow
-  is not one of them: do not add one, and do not propose one.
+  Participating and Mentions. A feed of only the people you follow is not
+  one of them: do not add one, and do not propose one.

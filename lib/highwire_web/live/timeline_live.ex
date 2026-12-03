@@ -4,18 +4,16 @@ defmodule HighWireWeb.TimelineLive do
 
   Every feed tab is a cursor-paginated thread-root view from the engine
   (`Timeline.feed/2`): Public, Private (decrypted), Participating
-  (threads we posted into; opt-in via Settings → Notification options),
-  Profile (this account's own roots) and Mentions (threads that name
-  us). Pages arrive newest-activity-first and the sentinel fetches the
-  next cursor, so no tab ever runs out; the flat window payload keeps
-  arriving live and is merged in as fresh roots, so new posts show up
-  without a refresh. Threads preview their latest replies and fold votes
-  into like counts. A peer chip driven by real `gossip.peers` data
-  links to the network page. Clicking a post opens the post viewer at
-  `/post/:key`. The app opens straight to this feed. The Public tab's
-  composer at the top of the feed publishes through the engine's
-  `publish` RPC (`Timeline.publish/1`), with local validation for blank
-  drafts and an offline engine.
+  (threads we posted into; opt-in via Settings → Notification options)
+  and Mentions (threads that name us). Pages arrive newest-activity-first
+  and the sentinel fetches the next cursor, so no tab ever runs out; the
+  flat window payload keeps arriving live and is merged in as fresh roots,
+  so new posts show up without a refresh. Threads preview their latest
+  replies and fold votes into like counts. Clicking a post opens the
+  post viewer at `/post/:key`. The app opens straight to this feed. The
+  Public tab's composer at the top of the feed publishes through the
+  engine's `publish` RPC (`Timeline.publish/1`), with local validation
+  for blank drafts and an offline engine.
   """
 
   use HighWireWeb, :live_view
@@ -44,10 +42,8 @@ defmodule HighWireWeb.TimelineLive do
   import HighWireWeb.Components.Time, only: [age: 1]
 
   # Patchwork's feed tabs: the three left of the search box, and the
-  # Mentions tab right of it beside the Profile link. The link is
-  # navigation — your own profile page, same as clicking your id — not
-  # a feed view. Participating is opt-in — Settings → Notification
-  # options, after Patchwork — and hidden by CSS
+  # Mentions tab right of it. Participating is opt-in — Settings →
+  # Notification options, after Patchwork — and hidden by CSS
   # (html[data-participating]) until the pref is on.
   @views [
     {:public, "Public"},
@@ -1650,8 +1646,8 @@ defmodule HighWireWeb.TimelineLive do
           </nav>
           <%!-- The search takes whatever width the row can spare and
           caps at 18rem, so narrow windows shrink the box instead of
-          clipping the Profile link, the Mentions tab, and the peer
-          chip. The index light rides beside the box it qualifies. --%>
+          clipping the Mentions tab. The index light rides beside the
+          box it qualifies. --%>
           <div class="flex min-w-0 max-w-72 flex-1 items-center gap-2">
             <form
               id="feed-search"
@@ -1711,15 +1707,7 @@ defmodule HighWireWeb.TimelineLive do
               ]}></span>
             </span>
           </div>
-          <nav class="flex shrink-0 items-center gap-1" aria-label="Mentions and profile">
-            <.link
-              :if={@self_id}
-              navigate={profile_href(@self_id)}
-              title="Your profile"
-              class="rounded px-2 py-1 text-xs text-dim transition hover:bg-raised hover:text-paper"
-            >
-              Profile
-            </.link>
+          <nav class="flex shrink-0 items-center gap-1" aria-label="Mentions">
             <.feed_tab
               :for={{v, label} <- @right_views}
               v={v}
