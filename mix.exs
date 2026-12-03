@@ -116,7 +116,7 @@ defmodule HighWire.MixProject do
       # consumed as a built release (mix engine.build), not a library mix
       # should compile or start.
       {:erlbutt,
-       git: "https://github.com/mwmiller/erlbutt", tag: "hw-44c3111", compile: false, app: false},
+       git: "https://github.com/mwmiller/erlbutt", tag: "hw-553a5b2", compile: false, app: false},
       {:bandit, "~> 1.0"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       # Benchmarks only (bench/), and dev-only so it never reaches a
