@@ -1316,97 +1316,220 @@ document.addEventListener("auxclick", e => {
 
 // The updater is asked only when the reader asks: HighWire works offline,
 // so nothing in it reaches GitHub on its own. The desktop menu's "Check for
-// Updates…" emits `updates://check`, and this card is the answer — an offer
-// when a release exists, a quiet line when the version in use is the latest,
-// and nothing at all when the check cannot reach the network.
-const UpdateBanner = {
-  mounted() {
-    if (!window.__TAURI__) return
+// Updates…" emits `updates://check`, and the card is the answer — the check
+// under way, an offer when a release exists, a line when the version in use
+// is the latest, a line when GitHub cannot be reached, and the download's
+// progress. The card lives on every page, and pages replace each other as
+// the reader moves: the answer is held here, beside the pages, so it appears
+// on whichever card is in the document and survives the trip between them.
+const updateCard = {
+  key: "highwire.update.card",
+  el: null,
+  refs: null,
+  state: null,
+  listening: false,
+  progress: null,
 
-    this.versionEl = this.el.querySelector("[data-update-version]")
-    this.statusEl = this.el.querySelector("[data-update-status]")
-    this.installButton = this.el.querySelector("[data-update-install]")
-    this.laterButton = this.el.querySelector("[data-update-later]")
-    this.unlisteners = []
-    this.checking = false
+  attach(el) {
+    this.el = el
+    this.refs = {
+      version: el.querySelector("[data-update-version]"),
+      status: el.querySelector("[data-update-status]"),
+      install: el.querySelector("[data-update-install]"),
+      later: el.querySelector("[data-update-later]")
+    }
 
-    this.installButton.addEventListener("click", () => this.install())
-    this.laterButton.addEventListener("click", () => this.el.classList.add("hidden"))
+    this.refs.install.addEventListener("click", () => this.install())
+    this.refs.later.addEventListener("click", () => this.dismiss())
+
+    this.listen()
+
+    // Reload and the menu's Dashboard item build a new document, so the
+    // answer is read back from the window's own store. A download interrupted
+    // that way keeps running in the backend, so the new document listens for
+    // the same percents and the line carries on from where it was.
+    if (!this.state) this.restore()
+    if (this.state?.kind === "installing") this.watchProgress().catch(() => {})
+
+    this.render()
+  },
+
+  detach(el) {
+    if (this.el !== el) return
+    this.el = null
+    this.refs = null
+  },
+
+  // Held in sessionStorage rather than local storage: the card is for this
+  // session's window and says nothing after it closes.
+  save() {
+    try {
+      if (this.state) {
+        sessionStorage.setItem(this.key, JSON.stringify(this.state))
+      } else {
+        sessionStorage.removeItem(this.key)
+      }
+    } catch (_) {}
+  },
+
+  restore() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(this.key) || "null")
+      const kinds = ["checking", "offer", "latest", "installing", "failed", "error"]
+      if (saved && kinds.includes(saved.kind)) this.state = saved
+    } catch (_) {}
+  },
+
+  // Every answer goes through here, so what the card says is what a later
+  // document is handed back.
+  show(state) {
+    this.state = state
+    this.save()
+    this.render()
+  },
+
+  // One listener for the window's life, registered the first time a card is
+  // in the page. Asked from the menu, the check answers into whatever card
+  // the page holds, or into the next one if the page changes meanwhile.
+  listen() {
+    if (this.listening || !window.__TAURI__) return
+    this.listening = true
 
     window.__TAURI__.event
       .listen("updates://check", () => this.check())
-      .then(unlisten => this.unlisteners.push(unlisten))
-      .catch(() => {})
+      .catch(() => {
+        this.listening = false
+      })
   },
 
   async check() {
-    if (this.checking) return
+    // A download already under way owns the card: a check would replace its
+    // progress with a fresh offer and re-enable Install, starting a second
+    // download, so the menu's check waits until the install finishes.
+    if (this.state?.kind === "checking" || this.state?.kind === "installing") return
 
-    this.checking = true
-    this.el.classList.add("hidden")
+    this.show({kind: "checking"})
 
     try {
       const version = await window.__TAURI__.core.invoke("check_update")
-      if (!this.el.isConnected) return
 
-      if (version) this.offer(version)
-      else this.upToDate()
+      if (version) {
+        this.show({kind: "offer", version})
+      } else {
+        const current = await window.__TAURI__.app.getVersion().catch(() => null)
+        this.show({kind: "latest", version: current})
+      }
     } catch (_) {
-      // Offline, or the manifest did not answer: the app is fine as it is.
-    } finally {
-      this.checking = false
+      this.show({kind: "error"})
     }
   },
 
-  offer(version) {
-    this.versionEl.textContent = `HighWire ${version} is available.`
-    this.statusEl.textContent = "Install it here, and HighWire reopens on the new version."
-    this.installButton.classList.remove("hidden")
-    this.installButton.disabled = false
-    this.laterButton.disabled = false
-    this.laterButton.textContent = "Not now"
-    this.el.classList.remove("hidden")
-  },
-
-  async upToDate() {
-    const current = await window.__TAURI__.app
-      .getVersion()
-      .catch(() => null)
-
-    this.versionEl.textContent = current
-      ? `HighWire ${current} is the latest version.`
-      : "HighWire is up to date."
-    this.statusEl.textContent = "There is nothing to install."
-    this.installButton.classList.add("hidden")
-    this.laterButton.textContent = "Close"
-    this.el.classList.remove("hidden")
+  // A retried download replaces the earlier listener instead of adding a
+  // second one, so events from an abandoned attempt reach nobody.
+  stopProgress() {
+    if (!this.progress) return
+    this.progress()
+    this.progress = null
   },
 
   async install() {
-    this.installButton.disabled = true
-    this.laterButton.disabled = true
-    this.statusEl.textContent = "Downloading…"
+    this.show({kind: "installing", status: "Downloading…"})
 
-    // One event per percent, so the line moves without the window having
-    // to guess whether a silent download is stuck.
     try {
-      const unlisten = await window.__TAURI__.event.listen("updates://progress", ({payload}) => {
-        if (typeof payload === "number") this.statusEl.textContent = `Downloading… ${payload}%`
-      })
-      this.unlisteners.push(unlisten)
-
+      await this.watchProgress()
       await window.__TAURI__.core.invoke("install_update")
-      this.statusEl.textContent = "Installed. Reopening HighWire…"
+      this.show({kind: "installing", status: "Installed. Reopening HighWire…"})
     } catch (_) {
-      this.installButton.disabled = false
-      this.laterButton.disabled = false
-      this.statusEl.textContent = "The update didn't install. Try again later."
+      this.stopProgress()
+      this.show({kind: "failed"})
     }
   },
 
+  // One event per percent, so the line moves without the window having to
+  // guess whether a silent download is stuck.
+  async watchProgress() {
+    this.stopProgress()
+
+    this.progress = await window.__TAURI__.event.listen("updates://progress", ({payload}) => {
+      if (typeof payload !== "number" || this.state?.kind !== "installing") return
+      this.show({kind: "installing", status: `Downloading… ${payload}%`})
+    })
+  },
+
+  dismiss() {
+    this.show(null)
+    this.stopProgress()
+  },
+
+  render() {
+    const el = this.el
+    const refs = this.refs
+    const state = this.state
+
+    if (!el || !refs) return
+
+    if (!state) {
+      el.classList.add("hidden")
+      return
+    }
+
+    refs.install.classList.add("hidden")
+    refs.install.disabled = false
+    refs.later.disabled = false
+
+    if (state.kind === "checking") {
+      refs.version.textContent = "Checking for updates…"
+      refs.status.textContent = "HighWire reads the latest release."
+      refs.later.textContent = "Close"
+    } else if (state.kind === "offer") {
+      refs.version.textContent = `HighWire ${state.version} is available.`
+      refs.status.textContent = "Install it here, and HighWire reopens on the new version."
+      refs.install.classList.remove("hidden")
+      refs.later.textContent = "Not now"
+    } else if (state.kind === "latest") {
+      refs.version.textContent = state.version
+        ? `HighWire ${state.version} is the latest version.`
+        : "HighWire is up to date."
+      refs.status.textContent = "There is nothing to install."
+      refs.later.textContent = "Close"
+    } else if (state.kind === "installing") {
+      refs.version.textContent = "HighWire is updating."
+      refs.status.textContent = state.status
+      refs.install.classList.remove("hidden")
+      refs.install.disabled = true
+      refs.later.disabled = true
+      refs.later.textContent = "Not now"
+    } else if (state.kind === "failed") {
+      refs.version.textContent = "The update didn't install."
+      refs.status.textContent = "HighWire is unchanged. Try again later."
+      refs.install.classList.remove("hidden")
+      refs.later.textContent = "Close"
+    } else if (state.kind === "error") {
+      refs.version.textContent = "Couldn't check for updates."
+      refs.status.textContent = "GitHub did not answer. HighWire works offline."
+      refs.later.textContent = "Close"
+    }
+
+    el.classList.remove("hidden")
+  }
+}
+
+const UpdateBanner = {
+  mounted() {
+    if (!window.__TAURI__) return
+    updateCard.attach(this.el)
+  },
+
+  // A page re-render patches the card's own markup back to its defaults, so
+  // the remembered answer is put back on the element after every patch.
+  updated() {
+    if (!window.__TAURI__) return
+    updateCard.render()
+  },
+
   destroyed() {
-    // In a browser there is no updater, and mounted never got this far.
-    if (this.unlisteners) this.unlisteners.forEach(unlisten => unlisten())
+    if (!window.__TAURI__) return
+    updateCard.detach(this.el)
   }
 }
 
@@ -1446,3 +1569,4 @@ liveSocket.connect()
 // >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session
 // >> liveSocket.disableLatencySim()
 window.liveSocket = liveSocket
+
