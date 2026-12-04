@@ -410,6 +410,80 @@ defmodule HighWireWeb.NetworkLiveTest do
       assert html =~ "Turn auto-dial on"
     end
 
+    # The page draws the shared network report, and the poll behind it
+    # can still be showing the setting from before the click. The
+    # setting the engine accepted holds until a report agrees.
+    test "a setting just accepted outranks a report that predates it" do
+      held = {true, System.monotonic_time(:millisecond) + 30_000}
+
+      html =
+        render_with_report(
+          %{"enabled" => false, "connections" => [], "dialTry" => []},
+          %{dial_setting: held}
+        )
+
+      assert html =~ "auto-dial on"
+      assert html =~ "Turn auto-dial off"
+      assert html =~ ~s(aria-pressed="true")
+    end
+
+    test "a hold that has run out leaves the report to answer" do
+      stale = {true, System.monotonic_time(:millisecond) - 1}
+
+      html =
+        render_with_report(
+          %{"enabled" => false, "connections" => [], "dialTry" => []},
+          %{dial_setting: stale}
+        )
+
+      assert html =~ "auto-dial off"
+      assert html =~ "Turn auto-dial on"
+    end
+
+    test "the enable answer holds the new setting" do
+      {:ok, socket} = NetworkLive.mount(%{}, %{}, %Phoenix.LiveView.Socket{})
+
+      socket =
+        %{
+          socket
+          | assigns: Map.merge(socket.assigns, %{active: false, report: %{"enabled" => false}})
+        }
+
+      {:noreply, socket} =
+        NetworkLive.handle_info({:dialer_result, :enable, {:ok, %{}}}, socket)
+
+      assert socket.assigns.dialing == false
+      assert {true, _deadline} = socket.assigns.dial_setting
+    end
+
+    # The click's answer lands, then the immediate tick writes the
+    # shared poll's older report over the assign. Without the hold the
+    # button would snap back to its pre-click state until the poll's
+    # own beat caught up — the failure the hold exists to prevent.
+    test "a stale poll landing after the click does not undo it" do
+      {:ok, socket} = NetworkLive.mount(%{}, %{}, %Phoenix.LiveView.Socket{})
+
+      socket = %{socket | assigns: Map.merge(socket.assigns, %{active: false})}
+
+      {:noreply, socket} =
+        NetworkLive.handle_info({:dialer_result, :enable, {:ok, %{}}}, socket)
+
+      # What the tick's Timeline.network() hands back: the poll that ran
+      # before the click.
+      socket =
+        %{socket | assigns: Map.put(socket.assigns, :report, %{"enabled" => false})}
+
+      html =
+        render_with_report(
+          socket.assigns.report,
+          %{dial_setting: socket.assigns.dial_setting}
+        )
+
+      assert html =~ "auto-dial on"
+      assert html =~ "Turn auto-dial off"
+      refute html =~ "Turn auto-dial on"
+    end
+
     test "known peers beyond the cap are truncated with a count line" do
       peers =
         for i <- 1..52 do
@@ -1058,6 +1132,7 @@ defmodule HighWireWeb.NetworkLiveTest do
           polls: 0,
           dial_notice: nil,
           dialing: false,
+          dial_setting: nil,
           known_peers_cap: 50,
           selected: nil,
           gossip: %{connected: 0, pulse: 0},

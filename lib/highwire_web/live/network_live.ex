@@ -61,6 +61,12 @@ defmodule HighWireWeb.NetworkLive do
   # come back (2s intervals), matching Settings' old 60-second window.
   @switch_polls 30
 
+  # How long a dialer setting the engine accepted outranks the shared
+  # network report, which polls on its own beat: long enough for a poll
+  # to carry the setting back, short enough that a change made elsewhere
+  # shows up instead of being masked.
+  @dial_setting_hold_ms 30_000
+
   # The list opens with a page of the address book; the sky still draws
   # every peer. "Show all" lifts the cap, so nothing is out of reach, and
   # a book of hundreds does not sit in the first paint.
@@ -131,6 +137,7 @@ defmodule HighWireWeb.NetworkLive do
        polls: 0,
        dial_notice: nil,
        dialing: false,
+       dial_setting: nil,
        known_peers_cap: @known_peers_page,
        suppress_preview: nil,
        suppress_notice: nil,
@@ -220,22 +227,11 @@ defmodule HighWireWeb.NetworkLive do
   end
 
   def handle_info({:dialer_result, :enable, {:ok, _}}, socket) do
-    # Optimistic flip: the next report poll confirms from the engine.
-    report = Map.put(socket.assigns.report, "enabled", true)
-
-    {:noreply,
-     socket
-     |> assign(dialing: false, dial_notice: "Auto-dial on.", report: report)
-     |> refresh_report()}
+    {:noreply, socket |> dialer_set(true, "Auto-dial on.") |> refresh_report()}
   end
 
   def handle_info({:dialer_result, :disable, {:ok, _}}, socket) do
-    report = Map.put(socket.assigns.report, "enabled", false)
-
-    {:noreply,
-     socket
-     |> assign(dialing: false, dial_notice: "Auto-dial off.", report: report)
-     |> refresh_report()}
+    {:noreply, socket |> dialer_set(false, "Auto-dial off.") |> refresh_report()}
   end
 
   def handle_info({:dialer_result, :trigger, {:ok, _}}, socket) do
@@ -342,15 +338,20 @@ defmodule HighWireWeb.NetworkLive do
   # -- dialer controls ----------------------------------------------------
 
   def handle_event("dialer-toggle", _params, socket) do
+    # The button shows the setting the page holds, so the click has to
+    # read the same value; the raw report can still carry the one from
+    # before the last accepted click.
+    report = dialed_report(socket.assigns.dial_setting, socket.assigns.report)
+
     cond do
       socket.assigns.dialing ->
         {:noreply, socket}
 
-      socket.assigns.report["seeded"] ->
+      report["seeded"] ->
         {:noreply, assign(socket, :dial_notice, "No report yet. Is the service up?")}
 
       true ->
-        want = if socket.assigns.report["enabled"], do: :disable, else: :enable
+        want = if report["enabled"], do: :disable, else: :enable
         parent = self()
 
         Task.start(fn ->
@@ -532,7 +533,8 @@ defmodule HighWireWeb.NetworkLive do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :standings, standings(assigns.report))
+    report = dialed_report(assigns.dial_setting, assigns.report)
+    assigns = assigns |> assign(:report, report) |> assign(:standings, standings(report))
 
     ~H"""
     <Shell.app id="network-root" phx-hook="TabActivity" gossip={@gossip}>
@@ -651,7 +653,7 @@ defmodule HighWireWeb.NetworkLive do
                 type="button"
                 class="pref-choice"
                 phx-click="dialer-toggle"
-                aria-pressed={to_string(@report["enabled"])}
+                aria-pressed={to_string(@report["enabled"] == true)}
                 disabled={@dialing or @report["seeded"]}
               >
                 {if @report["enabled"],
@@ -1332,6 +1334,36 @@ defmodule HighWireWeb.NetworkLive do
   end
 
   # -- helpers -----------------------------------------------------------
+
+  # The dialer's report comes from the shared network poll, which can be
+  # seconds behind the write the reader just made; drawn straight from
+  # it, a fresh report would flip the toggle back to the setting it saw
+  # before the click. The accepted setting therefore outranks the
+  # cached report until the hold runs out — long enough for a poll to
+  # carry the setting back, short enough that a change made elsewhere
+  # shows up instead of being masked.
+  defp dialer_set(socket, enabled?, notice) do
+    now = System.monotonic_time(:millisecond)
+
+    assign(socket,
+      dialing: false,
+      dial_notice: notice,
+      dial_setting: {enabled?, now + @dial_setting_hold_ms}
+    )
+  end
+
+  # The setting the engine accepted outranks the shared report until a
+  # poll has had time to carry it back; after that the report speaks for
+  # itself again.
+  defp dialed_report(nil, report), do: report
+
+  defp dialed_report({enabled?, deadline}, report) do
+    if System.monotonic_time(:millisecond) > deadline do
+      report
+    else
+      Map.put(report, "enabled", enabled?)
+    end
+  end
 
   # After a successful dialer action, pull a fresh report now instead
   # of waiting for the next tick. Best-effort: a fresh report may still
