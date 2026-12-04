@@ -4,7 +4,7 @@ defmodule HighWire.MixProject do
   def project do
     [
       app: :highwire,
-      version: "1.16.4",
+      version: "1.16.5",
       elixir: "~> 1.20",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
