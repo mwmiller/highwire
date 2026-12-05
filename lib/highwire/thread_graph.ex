@@ -1,11 +1,14 @@
 defmodule HighWire.ThreadGraph do
   @moduledoc """
-  The thread graph on disk: message key → the thread head it belongs to.
+  The thread graph on disk: message key → the thread head it belongs to and
+  the message it answers.
 
   The Timeline folds this map in memory; keeping it in DETS means a
-  restart reads the chains back instead of walking them again, and a
-  reply whose parent arrived before the restart still lands in its
-  conversation even when that parent has aged out of the window.
+  restart reads the chains back instead of walking them again. The head
+  keeps a reply in its conversation when the window has aged its parent
+  out; the parent keeps that reply's indentation when the parent itself
+  never comes back, so a conversation reopened after a restart still
+  draws its answers as deep as they are.
 
   One writer, no second copy: the Timeline writes what a fold changed
   through this process, and reads the graph back when it starts. A
@@ -24,20 +27,33 @@ defmodule HighWire.ThreadGraph do
     GenServer.start_link(__MODULE__, opts, name: name)
   end
 
-  @doc "The whole graph, or an empty map when the graph is not running."
+  @doc "Message key → the thread head it belongs to, or an empty map offline."
   @spec load(atom()) :: %{binary() => binary()}
   def load(server \\ __MODULE__) do
-    if Process.whereis(server), do: GenServer.call(server, :load, 5_000), else: %{}
+    for {key, {root, _parent}} <- links(server), into: %{}, do: {key, root}
   end
 
-  @doc "Add or replace entries."
-  @spec put([{binary(), binary()}], atom()) :: :ok
+  @doc """
+  Message key → the message it answers. A message whose parent was never
+  stored — a head, or one read before this graph held its chain — has no
+  entry.
+  """
+  @spec parents(atom()) :: %{binary() => binary()}
+  def parents(server \\ __MODULE__) do
+    for {key, {_root, parent}} <- links(server), is_binary(parent), into: %{}, do: {key, parent}
+  end
+
+  @doc "Add or replace entries: `{key, root}` or `{key, root, parent}`."
+  @spec put([{binary(), binary()} | {binary(), binary(), binary() | nil}], atom()) :: :ok
   def put(entries, server \\ __MODULE__) do
     if Process.whereis(server), do: GenServer.call(server, {:put, entries}, 5_000), else: :ok
   end
 
-  @doc "Replace the whole graph — used when the fold trims it to its cap."
-  @spec rewrite(%{binary() => binary()}, atom()) :: :ok
+  @doc """
+  Replace the whole graph — used when the fold trims it to its cap. Values
+  are a head, or `{head, parent}`.
+  """
+  @spec rewrite(%{binary() => binary() | {binary(), binary() | nil}}, atom()) :: :ok
   def rewrite(graph, server \\ __MODULE__) do
     if Process.whereis(server), do: GenServer.call(server, {:rewrite, graph}, 5_000), else: :ok
   end
@@ -71,6 +87,12 @@ defmodule HighWire.ThreadGraph do
     :ok
   end
 
+  defp links(server) do
+    if Process.whereis(server), do: GenServer.call(server, :load, 5_000), else: %{}
+  catch
+    :exit, _ -> %{}
+  end
+
   defp open?(path, table) do
     File.mkdir_p!(Path.dirname(path))
 
@@ -94,13 +116,22 @@ defmodule HighWire.ThreadGraph do
       false
   end
 
+  # An entry written before the graph held parents is a bare head, and
+  # still reads as one: a stored graph is never thrown away for a format
+  # this module can still read.
   defp read(%{open?: false}), do: %{}
 
   defp read(%{table: table}) do
     :dets.foldl(
       fn
-        {key, root}, graph when is_binary(key) and is_binary(root) -> Map.put(graph, key, root)
-        _entry, graph -> graph
+        {key, root}, graph when is_binary(key) and is_binary(root) ->
+          Map.put(graph, key, {root, nil})
+
+        {key, {root, parent}}, graph when is_binary(key) and is_binary(root) ->
+          Map.put(graph, key, {root, parent})
+
+        _entry, graph ->
+          graph
       end,
       %{},
       table
@@ -113,17 +144,29 @@ defmodule HighWire.ThreadGraph do
   defp write(%{open?: false}, _entries), do: :ok
 
   defp write(%{table: table}, entries) do
-    :dets.insert(table, entries)
+    :dets.insert(table, Enum.map(entries, &entry/1))
     :ok
   rescue
     ArgumentError -> :ok
   end
 
+  defp entry({key, root}) when is_binary(key) and is_binary(root), do: {key, {root, nil}}
+
+  defp entry({key, root, parent}) when is_binary(key) and is_binary(root),
+    do: {key, {root, parent}}
+
   defp rewrite_table(%{open?: false}, _graph), do: :ok
 
   defp rewrite_table(%{table: table} = state, graph) do
     :dets.delete_all_objects(table)
-    write(state, Map.to_list(graph))
+
+    write(
+      state,
+      Enum.map(graph, fn
+        {key, {root, parent}} -> {key, root, parent}
+        {key, root} -> {key, root}
+      end)
+    )
   rescue
     ArgumentError -> :ok
   end

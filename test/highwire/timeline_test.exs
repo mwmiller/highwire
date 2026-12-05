@@ -2773,6 +2773,160 @@ defmodule HighWire.TimelineTest do
       assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%f=.sha256", "%s=.sha256"]
     end
 
+    test "a reply never seats above the parent the engine's view left out" do
+      # The engine lists a fork's answer (root is the head, branch is the
+      # fork) but not the fork itself, which lives only in the window.
+      # Inserting the fork behind the last seated descendant of its parent
+      # put it *after* its own already-seated child, so the reader saw an
+      # indented answer with nothing above it and its parent further down.
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      parent =
+        msg("@b=.ed25519", "%f=.sha256", 2_000, %{
+          "type" => "post",
+          "text" => "first",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      fork =
+        msg("@c=.ed25519", "%k=.sha256", 3_000, %{
+          "type" => "post",
+          "text" => "second",
+          "root" => "%f=.sha256",
+          "branch" => ["%f=.sha256"],
+          "fork" => "%r=.sha256"
+        })
+
+      child =
+        msg("@d=.ed25519", "%ch=.sha256", 4_000, %{
+          "type" => "post",
+          "text" => "third",
+          "root" => "%r=.sha256",
+          "branch" => ["%k=.sha256"]
+        })
+
+      {:ok, client} = ThreadClient.start([parent, child])
+      st = %{client: client, messages: %{messages: [root, parent, fork, child]}}
+      {:reply, post, _st} = Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
+
+      assert Enum.map(post.replies, &{&1["key"], &1.thread_depth}) == [
+               {"%f=.sha256", 0},
+               {"%k=.sha256", 1},
+               {"%ch=.sha256", 2}
+             ]
+    end
+
+    test "sibling subtrees stay whole instead of interleaving by time" do
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      replies =
+        for {key, parent, at} <- [
+              {"%one-a=.sha256", "%one=.sha256", 3_000},
+              {"%two-a=.sha256", "%two=.sha256", 3_500},
+              {"%one=.sha256", "%r=.sha256", 2_000},
+              {"%two=.sha256", "%r=.sha256", 2_500}
+            ] do
+          msg("@b=.ed25519", key, at, %{
+            "type" => "post",
+            "text" => key,
+            "root" => "%r=.sha256",
+            "branch" => [parent]
+          })
+        end
+
+      # The engine's list answers the second branch before it names the
+      # first one's parent; the page must follow the tree, not that list.
+      {:ok, client} = ThreadClient.start(replies)
+      st = %{client: client, messages: %{messages: [root | replies]}}
+      {:reply, post, _st} = Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
+
+      assert Enum.map(post.replies, &{&1["key"], &1.thread_depth}) == [
+               {"%one=.sha256", 0},
+               {"%one-a=.sha256", 1},
+               {"%two=.sha256", 0},
+               {"%two-a=.sha256", 1}
+             ]
+    end
+
+    test "a reply just published under a reply seats under it, not at the end" do
+      # The click on Reply under an extant reply publishes an answer with
+      # root at the thread's head and branch at the reply picked, and the
+      # engine's thread view hands a just-published message over last. The
+      # page must seat it under the message it answers, not leave it
+      # indented at the bottom under unrelated root-level replies.
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      first =
+        msg("@b=.ed25519", "%one=.sha256", 2_000, %{
+          "type" => "post",
+          "text" => "first",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      later =
+        msg("@c=.ed25519", "%two=.sha256", 2_500, %{
+          "type" => "post",
+          "text" => "later",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      answer =
+        msg("@a=.ed25519", "%n=.sha256", 3_000, %{
+          "type" => "post",
+          "text" => "answer",
+          "root" => "%r=.sha256",
+          "branch" => ["%one=.sha256"]
+        })
+
+      {:ok, client} = ThreadClient.start([first, later, answer])
+      st = %{client: client, messages: %{messages: [root, first, later, answer]}}
+      {:reply, post, _st} = Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
+
+      assert Enum.map(post.replies, &{&1["key"], &1.thread_depth}) == [
+               {"%one=.sha256", 0},
+               {"%n=.sha256", 1},
+               {"%two=.sha256", 0}
+             ]
+    end
+
+    test "a restart with a silent engine seats the window's nested reply from the graph" do
+      # After a restart the window may hold the reply but not the message
+      # it answers, and the engine's thread view may answer nothing. The
+      # feed row still counted it, and the persisted graph still knows
+      # whose conversation it is and which message it answers, so the
+      # page draws it at the depth its parent gave it.
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      nested =
+        msg("@c=.ed25519", "%n=.sha256", 3_000, %{
+          "type" => "post",
+          "text" => "nested",
+          "root" => "%p=.sha256",
+          "branch" => ["%p=.sha256"]
+        })
+
+      roots = %{"%p=.sha256" => "%r=.sha256", "%n=.sha256" => "%r=.sha256"}
+      parents = %{"%n=.sha256" => "%p=.sha256", "%p=.sha256" => "%r=.sha256"}
+
+      st = %{
+        client: nil,
+        acc: [root, nested],
+        pending: %{},
+        messages: %{messages: [root, nested]},
+        thread_roots: roots,
+        thread_parents: parents
+      }
+
+      {:reply, post, _st} = Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
+
+      # root → %p (depth 1) → %n (2); the page holds neither %p nor the
+      # chain above it, so only the stored links can place %n this deep.
+      assert Enum.map(post.replies, &{&1["key"], &1.thread_depth}) == [{"%n=.sha256", 2}]
+    end
+
     test "a thread whose engine view lists its root shows it once" do
       # patchwork.thread.sorted can list the thread's head among the
       # replies; the page draws the root already, so a second copy would
@@ -3233,11 +3387,11 @@ defmodule HighWire.TimelineTest do
       assert row.replies == 1
     end
 
-    test "a root cycle ends the hop count instead of recursing forever" do
+    test "a root cycle is seated instead of recursing forever" do
       # Two replies naming each other in root is malformed, not merely
-      # deep: without a seen set the hop walk would recurse until the
+      # deep: without a seen set the seat walk would recurse until the
       # Timeline process died, taking its callers with it. The cycle must
-      # end the count and still seat both replies.
+      # end the walk and both replies must still be drawn.
       root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
 
       a =
@@ -3522,6 +3676,10 @@ defmodule HighWire.TimelineTest do
       stored = HighWire.ThreadGraph.load()
       assert stored["%a=.sha256"] == "%r=.sha256"
       assert stored["%r=.sha256"] == "%r=.sha256"
+
+      # The other half of the graph: what the reply answers, so the next
+      # start can indent it even when the root's window is thin.
+      assert HighWire.ThreadGraph.parents()["%a=.sha256"] == "%r=.sha256"
     end
   end
 

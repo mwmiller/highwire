@@ -1074,6 +1074,10 @@ defmodule HighWire.Timeline do
       # conversation survives the window ageing its middle out (see
       # fold_thread_roots/2 and HighWire.ThreadGraph).
       thread_roots: ThreadGraph.load(),
+      # key → the message it answers, so a reply reopened after a restart
+      # keeps the indentation its missing parent would have given it (see
+      # put_seat_depth/5).
+      thread_parents: ThreadGraph.parents(),
       # Bodies fetched from outside the window to complete a thread whose
       # reply arrived alone (see adopt_missing/1).
       adopted: %{},
@@ -1968,7 +1972,11 @@ defmodule HighWire.Timeline do
       client: Map.get(state, :client),
       acc: Map.get(state, :acc, []),
       pending: Map.get(state, :pending, %{}),
-      messages: Map.get(state, :messages, empty_payload())
+      messages: Map.get(state, :messages, empty_payload()),
+      # The conversation graph, for a window that no longer holds the
+      # chain a nested reply answers (see seat_thread/5).
+      thread_roots: thread_roots(state),
+      thread_parents: thread_parents(state)
     }
   end
 
@@ -2104,17 +2112,128 @@ defmodule HighWire.Timeline do
   # that promised it must not open on a page without it.
   defp post_replies(state, window, root_key, known) do
     {replies, complete?} = thread_replies(state.client, window, root_key)
-
     chain = Enum.uniq_by(replies ++ known ++ window, & &1["key"])
-    seated = attach_forks(replies, chain, root_key)
-    by_key = Map.new(chain ++ seated, &{&1["key"], &1})
 
-    replies =
-      seated
-      |> Enum.uniq_by(& &1["key"])
-      |> Enum.map(&Map.put(&1, :thread_depth, hops_to_root(&1, by_key, root_key, 0)))
+    {seat_thread(replies, chain, root_key, thread_roots(state), thread_parents(state)), complete?}
+  end
 
-    {replies, complete?}
+  # The page's replies in the order a reader follows them: a message, then
+  # the answers to it (each subtree whole), then the next sibling. The
+  # engine's view lists replies in its own causal order, and the forks it
+  # leaves out are only in the window, so trusting either list put a reply
+  # above the parent it answers whenever the two orders disagreed — a
+  # reader saw an indented answer with nothing over it, then its parent
+  # further down. Every reply the thread seats is resolved to its parent
+  # first (see `parent_key/1`), so the tree is rebuilt once rather than
+  # patched, and a reply whose parent is not on the page stays at the
+  # root's level, at the depth the graph remembers when it knows one.
+  #
+  # `roots` is the persisted thread graph: a window that has aged a nested
+  # reply's parent out, or a restart whose engine view answers nothing,
+  # still seats the replies the feed row counted, because the graph kept
+  # which conversation they belong to. `parents` is the same graph's other
+  # half — the message each reply answers — so a reply whose parent is
+  # gone from the page keeps the depth it had when the parent was here.
+  defp seat_thread(replies, chain, root_key, roots, parents) do
+    by_key = Map.new(chain, &{&1["key"], &1})
+    have = MapSet.new(replies, & &1["key"])
+
+    forks =
+      Enum.filter(chain, fn m ->
+        is_binary(m["key"]) and m["key"] != root_key and post?(m) and
+          not MapSet.member?(have, m["key"]) and fork_of?(m, by_key, root_key, roots)
+      end)
+
+    all = Enum.uniq_by(replies ++ forks, & &1["key"])
+    seatable = Map.new(all, &{&1["key"], &1})
+    children = Enum.group_by(all, &seat_parent(&1, seatable, root_key))
+
+    {seen, seated} = walk_thread(children, root_key, 0, MapSet.new(), [])
+
+    # A parent cycle no chain can seat from the root: draw those replies
+    # at the head's level rather than dropping them.
+    rest =
+      all
+      |> Enum.reject(&MapSet.member?(seen, &1["key"]))
+      |> Enum.map(&Map.put(&1, :thread_depth, 0))
+
+    (Enum.reverse(seated) ++ rest)
+    |> Enum.map(&put_seat_depth(&1, seatable, roots, parents, root_key))
+  end
+
+  # The depth a reply keeps when the page no longer holds the message it
+  # answers: the graph remembers that message and, through it, how far
+  # under the head it sits. A parent the page does hold already fixed the
+  # depth in the walk, and the graph never overrides that.
+  defp put_seat_depth(m, by_key, roots, parents, root_key) do
+    parent = parent_key(m)
+
+    if is_binary(parent) and parent != root_key and not Map.has_key?(by_key, parent) do
+      case walk_depth(parent, roots, parents, root_key, 0, MapSet.new()) do
+        hops when is_integer(hops) -> Map.put(m, :thread_depth, hops + 1)
+        nil -> m
+      end
+    else
+      m
+    end
+  end
+
+  # Hops from `key` up to the thread head, walked through the stored
+  # parent links. A key the graph places in this thread but has no parent
+  # for sits at least one hop under the head. A key the graph cannot place
+  # in this thread says nothing at all (`nil`), so the page keeps the
+  # depth the seating itself found rather than inventing a deeper one.
+  defp walk_depth(key, _roots, _parents, root_key, hops, _seen) when key == root_key, do: hops
+
+  defp walk_depth(key, roots, parents, root_key, hops, seen) do
+    cond do
+      hops >= @thread_root_depth ->
+        hops
+
+      MapSet.member?(seen, key) ->
+        hops
+
+      parent = Map.get(parents, key) ->
+        walk_depth(parent, roots, parents, root_key, hops + 1, MapSet.put(seen, key))
+
+      Map.get(roots, key) == root_key ->
+        hops + 1
+
+      true ->
+        nil
+    end
+  end
+
+  # The message a reply seats under: its parent when that message is in
+  # the thread, the root when it is not (or when it names the root).
+  defp seat_parent(msg, by_key, root_key) do
+    case parent_key(msg) do
+      parent when is_binary(parent) ->
+        if parent != root_key and Map.has_key?(by_key, parent), do: parent, else: root_key
+
+      _none ->
+        root_key
+    end
+  end
+
+  # Depth-first, oldest answer first at each level: a reply is drawn
+  # before the answers to it, and an answer is never further up the page
+  # than the message it answers. `seen` ends a parent cycle, and the
+  # indentation stops at the root-walk bound however deep the chain runs.
+  defp walk_thread(children, key, depth, seen, acc) do
+    children
+    |> Map.get(key, [])
+    |> Enum.sort_by(fn m -> {bump_ts(m), m["key"]} end)
+    |> Enum.reduce({seen, acc}, fn m, {seen, acc} ->
+      reply_key = m["key"]
+
+      if MapSet.member?(seen, reply_key) do
+        {seen, acc}
+      else
+        acc = [Map.put(m, :thread_depth, min(depth, @thread_root_depth)) | acc]
+        walk_thread(children, reply_key, depth + 1, MapSet.put(seen, reply_key), acc)
+      end
+    end)
   end
 
   # The thread's replies, as the page lists them: one row per message and
@@ -2152,73 +2271,12 @@ defmodule HighWire.Timeline do
     end
   end
 
-  # A reply-to-a-reply is a FORK: patchwork pins content.root to the
-  # message being answered rather than the thread's first one, with
-  # content.fork naming the thread. thread.sorted and window_replies
-  # both match content.root == root_key, so forks vanish from the page
-  # — while the feed row (build_feed walks the chain) previews and
-  # counts them, and the roots view even issues a row for the fork
-  # itself. The thread page must show what the row promised: pull the
-  # window's forks out and slot each directly after the message it
-  # answers, keeping the engine's causal order for the rest.
-  defp attach_forks(replies, window, root_key) do
-    have = MapSet.new(replies, & &1["key"])
-    by_key = Map.new(window, &{&1["key"], &1})
-
-    window
-    |> Enum.filter(fn m ->
-      is_binary(m["key"]) and m["key"] != root_key and post?(m) and
-        not MapSet.member?(have, m["key"]) and fork_of?(m, by_key, root_key)
-    end)
-    |> Enum.sort_by(fn m -> m["value"]["timestamp"] || 0 end)
-    |> Enum.reduce(replies, &insert_fork(&1, &2, by_key))
-  end
-
   # Membership in this thread: content.fork when the client named it,
   # otherwise the root chain walk the feed rows already use — which is
-  # what a fork field left out still reaches.
-  defp fork_of?(m, by_key, root_key) do
-    content(m)["fork"] == root_key or thread_root(m, by_key) == root_key
-  end
-
-  # Seat the fork one past the last seated descendant of the message it
-  # answers — its parent included — so siblings queue in timestamp
-  # order behind the subtree instead of jumping ahead of it. A parent
-  # the window never saw rides at the end rather than vanishing.
-  defp insert_fork(fork, replies, by_key) do
-    last_seat =
-      case parent_key(fork) do
-        nil ->
-          nil
-
-        parent ->
-          replies
-          |> Enum.with_index()
-          |> Enum.filter(fn {m, _i} ->
-            m["key"] == parent or descendant_of?(m, parent, by_key)
-          end)
-          |> List.last()
-      end
-
-    case last_seat do
-      nil -> replies ++ [fork]
-      {_m, i} -> List.insert_at(replies, i + 1, fork)
-    end
-  end
-
-  defp descendant_of?(m, ancestor, by_key, seen \\ MapSet.new()) do
-    parent = parent_key(m)
-
-    cond do
-      is_nil(parent) or MapSet.member?(seen, parent) ->
-        false
-
-      parent == ancestor ->
-        true
-
-      true ->
-        descendant_of?(by_key[parent], ancestor, by_key, MapSet.put(seen, parent))
-    end
+  # what a fork field left out still reaches — answered from the thread
+  # graph when the window no longer holds the chain.
+  defp fork_of?(m, by_key, root_key, roots) do
+    content(m)["fork"] == root_key or thread_root(m, by_key, roots) == root_key
   end
 
   # Every reply in the thread, causal order (silkpurse_thread sorts with
@@ -2261,25 +2319,6 @@ defmodule HighWire.Timeline do
   end
 
   defp deadline(budget), do: System.monotonic_time(:millisecond) + budget
-
-  # Hops from a message up to the thread root: 0 for a reply to the root,
-  # one per fork answering another reply. A parent the window never carried
-  # ends the count where the chain is known, so a gap indents less, not oddly.
-  # Messages that name each other in root are malformed but real, so the
-  # seen set ends a cycle and the depth budget ends a chain longer than the
-  # root walk itself accepts — either way the walk ends inside the Timeline
-  # process instead of recursing until it dies there.
-  defp hops_to_root(m, by_key, root_key, hops, seen \\ MapSet.new()) do
-    parent = parent_key(m)
-    up = parent && Map.get(by_key, parent)
-
-    if post?(up) and parent != root_key and hops < @thread_root_depth and
-         not MapSet.member?(seen, parent) do
-      hops_to_root(up, by_key, root_key, hops + 1, MapSet.put(seen, parent))
-    else
-      hops
-    end
-  end
 
   # get unboxes private content in place (value only, private: true) —
   # the one way to read a private message outside silkpurse's views.
@@ -3890,9 +3929,11 @@ defmodule HighWire.Timeline do
     # out of the window still lands in its conversation instead of heading
     # a row of its own.
     previous = thread_roots(state)
+    previous_parents = thread_parents(state)
     roots = fold_thread_roots(state.acc, previous)
-    persist_thread_roots(previous, roots)
-    state = Map.put(state, :thread_roots, roots)
+    parents = fold_thread_parents(state.acc, previous_parents)
+    persist_thread_roots(previous, roots, previous_parents, parents)
+    state = state |> Map.put(:thread_roots, roots) |> Map.put(:thread_parents, parents)
 
     {payload, missing, base, post_refs} = build_payload(state)
 
@@ -5406,7 +5447,34 @@ defmodule HighWire.Timeline do
     end
   end
 
+  # key → the message a post answers, for every post the fold has seen.
+  # The head alone says which conversation a reply belongs to; this says
+  # where inside it, so a parent the next session cannot load does not
+  # flatten the answers under it.
+  @doc false
+  def fold_thread_parents(acc, parents) do
+    by_key = Map.new(acc, fn msg -> {msg["key"], msg} end)
+
+    parents =
+      Enum.reduce(acc, parents, fn msg, graph ->
+        with key when is_binary(key) <- msg["key"],
+             true <- post?(msg),
+             parent when is_binary(parent) <- parent_key(msg) do
+          Map.put(graph, key, parent)
+        else
+          _ -> graph
+        end
+      end)
+
+    if map_size(parents) > @thread_graph_cap do
+      Map.take(parents, Map.keys(by_key))
+    else
+      parents
+    end
+  end
+
   defp thread_roots(state), do: Map.get(state, :thread_roots, %{})
+  defp thread_parents(state), do: Map.get(state, :thread_parents, %{})
 
   # A message's thread: the graph's answer for a window post (the fold's
   # own resolution) walked one more time, then the live walk for anything
@@ -5439,13 +5507,23 @@ defmodule HighWire.Timeline do
 
   # Only what a fold changed goes to disk; a fold that trimmed the graph
   # to its cap rewrites the file, so the stored copy cannot outgrow the
-  # window it describes.
-  defp persist_thread_roots(previous, roots) do
+  # window it describes. A head and a parent travel together: a message
+  # whose head is unchanged can still be the first time its parent is
+  # known.
+  defp persist_thread_roots(previous, roots, previous_parents, parents) do
     if map_size(roots) < map_size(previous) do
-      ThreadGraph.rewrite(roots)
+      ThreadGraph.rewrite(
+        Map.new(roots, fn {key, root} -> {key, {root, Map.get(parents, key)}} end)
+      )
     else
       roots
-      |> Enum.reject(fn {key, root} -> Map.get(previous, key) == root end)
+      |> Enum.reject(fn {key, root} ->
+        Map.get(previous, key) == root and Map.get(previous_parents, key) == Map.get(parents, key)
+      end)
+      |> Enum.map(fn {key, root} ->
+        parent = Map.get(parents, key) || Map.get(previous_parents, key)
+        {key, root, parent}
+      end)
       |> ThreadGraph.put()
     end
   end
