@@ -36,7 +36,9 @@ defmodule HighWireWeb.Components.Shell do
 
       <%!-- The answer to the desktop menu's "Check for Updates…", shown
       only when the reader asks; in a browser there is no updater, so the
-      element stays hidden and says nothing. --%>
+      element stays hidden and says nothing. It starts empty: the card's
+      lines and both buttons' labels are written for the answer in hand
+      before it is shown, so nothing here is copy of its own. --%>
       <div
         id="update-banner"
         phx-hook="UpdateBanner"
@@ -44,17 +46,13 @@ defmodule HighWireWeb.Components.Shell do
         role="status"
         aria-live="polite"
       >
-        <p class="text-sm font-semibold text-paper" data-update-version>
-          A new version is ready.
-        </p>
-        <p class="mt-1 text-xs text-dim" data-update-status>
-          Install it here, and HighWire reopens on the new version.
-        </p>
+        <p class="text-sm font-semibold text-paper" data-update-version></p>
+        <p class="mt-1 text-xs text-dim" data-update-status></p>
         <div class="mt-3 flex items-center gap-2">
           <button
             type="button"
             data-update-install
-            class="rounded-md border border-accent px-3 py-1.5 text-xs font-semibold text-accent transition hover:bg-accent hover:text-paper disabled:opacity-60"
+            class="hidden rounded-md border border-accent px-3 py-1.5 text-xs font-semibold text-accent transition hover:bg-accent hover:text-paper disabled:opacity-60"
           >
             Install and restart
           </button>
@@ -62,9 +60,7 @@ defmodule HighWireWeb.Components.Shell do
             type="button"
             data-update-later
             class="rounded-md px-2 py-1.5 text-xs text-dim transition hover:text-paper"
-          >
-            Not now
-          </button>
+          ></button>
         </div>
       </div>
     </div>
