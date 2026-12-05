@@ -135,6 +135,22 @@ window.addEventListener("popstate", () => {
   refreshHistoryNav()
 })
 
+// The desktop menu's Timeline, Network, Settings and Profile items name a
+// page instead of loading it: the webview hands over the path and LiveView's
+// own redirect swaps the page in place, so the rail, the history and what
+// the pages hold above them stay put. Dashboard is a fresh document — it
+// runs in its own live session.
+const listenForMenu = () => {
+  if (!window.__TAURI__) return
+
+  window.__TAURI__.event
+    .listen("app://navigate", ({payload: path}) => {
+      if (typeof path !== "string") return
+      liveSocket.historyRedirect(new CustomEvent("menu:navigate"), path, "push", null)
+    })
+    .catch(() => {})
+}
+
 // The two controls themselves: the rail re-renders under them as pages come
 // and go, so they are found again on every mount and every patch.
 let HistoryNav = {
@@ -1570,3 +1586,4 @@ liveSocket.connect()
 // >> liveSocket.disableLatencySim()
 window.liveSocket = liveSocket
 
+listenForMenu()

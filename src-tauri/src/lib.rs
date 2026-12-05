@@ -563,18 +563,22 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app, event| {
-            // Menu navigation drives the webview directly: the LiveView
-            // only needs a URL, and a full navigation keeps history working
-            // in both directions.
+            // Menu navigation asks the page to move rather than loading it
+            // again: the webview hands the path to LiveView, which swaps the
+            // page in place, so the rail, the history and anything the page
+            // holds beside it survive the trip. Dashboard keeps a full load
+            // because it belongs to its own live session.
             let navigate = |path: &str| {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.eval(format!("window.location.href = \"{path}\""));
-                }
+                let _ = app.emit("app://navigate", path);
             };
             match event.id().as_ref() {
                 "timeline" => navigate("/"),
                 "network" => navigate("/network"),
-                "dashboard" => navigate("/dashboard"),
+                "dashboard" => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.eval("window.location.href = \"/dashboard\"");
+                    }
+                }
                 "prefs" => navigate("/settings"),
                 "profile" => navigate("/profile"),
                 "reload" => {
