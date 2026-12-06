@@ -370,12 +370,20 @@ defmodule HighWireWeb.NetworkLive do
   end
 
   def handle_event("dialer-trigger", _params, socket) do
+    report = dialed_report(socket.assigns.dial_setting, socket.assigns.report)
+
     cond do
       socket.assigns.dialing ->
         {:noreply, socket}
 
-      socket.assigns.report["seeded"] ->
+      report["seeded"] ->
         {:noreply, assign(socket, :dial_notice, "No report yet. Is the service up?")}
+
+      # The engine skips every pass while auto-dial is off, so a trigger
+      # there would answer "started" and dial nothing. Dial now leaves
+      # the setting alone; the reader turns it on deliberately.
+      report["enabled"] != true ->
+        {:noreply, assign(socket, :dial_notice, "Turn auto-dial on to dial now.")}
 
       true ->
         parent = self()
@@ -534,7 +542,17 @@ defmodule HighWireWeb.NetworkLive do
   @impl true
   def render(assigns) do
     report = dialed_report(assigns.dial_setting, assigns.report)
-    assigns = assigns |> assign(:report, report) |> assign(:standings, standings(report))
+
+    assigns =
+      assigns
+      |> assign(:report, report)
+      |> assign(:standings, standings(report))
+      # The engine skips every pass while auto-dial is off, so there is
+      # no round to start: the button waits for the setting to be on.
+      |> assign(
+        :dial_now_disabled,
+        assigns.dialing || report["seeded"] || report["enabled"] != true
+      )
 
     ~H"""
     <Shell.app id="network-root" phx-hook="TabActivity" gossip={@gossip}>
@@ -664,7 +682,12 @@ defmodule HighWireWeb.NetworkLive do
                 type="button"
                 class="pref-choice"
                 phx-click="dialer-trigger"
-                disabled={@dialing or @report["seeded"]}
+                title={
+                  if @report["enabled"] == true,
+                    do: "Dial now, without waiting for the next heartbeat.",
+                    else: "Auto-dial is off. Turn it on to dial now."
+                }
+                disabled={@dial_now_disabled}
               >
                 Dial now
               </button>

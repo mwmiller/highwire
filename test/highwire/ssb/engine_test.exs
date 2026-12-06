@@ -112,12 +112,19 @@ defmodule HighWire.SSB.EngineTest do
       assert os_alive?(os_pid)
     end
 
-    test "the boot parks the peer dialer, whatever the persisted setting says" do
+    test "the first boot parks the peer dialer, whatever the persisted setting says" do
       # Connectivity is the client's last priority: an idle client dials
       # nothing, and the Network page's switch is what turns it on.
       assert wait_until(5_000, fn ->
                Admin.dialer_status(5_000) == {:ok, %{"enabled" => false}}
              end) == :ok
+    end
+
+    test "the park is recorded once, so a later boot keeps the reader's setting" do
+      # The engine persists the switch in overrides.cfg. Without the marker
+      # every launch would park it again, and the reader would be turning
+      # dialing back on by hand after each one.
+      assert wait_until(5_000, fn -> File.exists?(Sidecar.dialer_parked_path()) end) == :ok
     end
 
     test "the boot adopts the engine-minted identity into the registry", ctx do

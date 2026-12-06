@@ -351,6 +351,7 @@ defmodule HighWireWeb.NetworkLiveTest do
       assert html =~ "Turn auto-dial off"
       assert html =~ "Dial now"
       refute html =~ ~r/<button[^>]*phx-click="dialer-toggle"[^>]*disabled/
+      refute html =~ ~r/<button[^>]*phx-click="dialer-trigger"[^>]*disabled/
 
       # Connections: one row, address shortened to the 9-char id form.
       assert html =~ "Connections · 1 / 8"
@@ -408,6 +409,7 @@ defmodule HighWireWeb.NetworkLiveTest do
 
       assert html =~ "auto-dial off"
       assert html =~ "Turn auto-dial on"
+      assert html =~ "Auto-dial is off. Turn it on to dial now."
     end
 
     # The page draws the shared network report, and the poll behind it
@@ -454,6 +456,43 @@ defmodule HighWireWeb.NetworkLiveTest do
 
       assert socket.assigns.dialing == false
       assert {true, _deadline} = socket.assigns.dial_setting
+    end
+
+    # The engine skips its passes while auto-dial is off, so the round
+    # cannot run without it: the button disables rather than quietly
+    # changing the setting, and a click on a stale page says why.
+    test "dial now is disabled while auto-dial is off" do
+      html = render_with_report(%{"enabled" => false, "connections" => [], "dialTry" => []})
+
+      assert html =~ ~r/<button[^>]*phx-click="dialer-trigger"[^>]*disabled/
+    end
+
+    test "a dial round while auto-dial is off says to turn it on" do
+      {:ok, socket} = NetworkLive.mount(%{}, %{}, %Phoenix.LiveView.Socket{})
+
+      socket =
+        %{
+          socket
+          | assigns: Map.merge(socket.assigns, %{active: false, report: %{"enabled" => false}})
+        }
+
+      {:noreply, socket} = NetworkLive.handle_event("dialer-trigger", %{}, socket)
+
+      assert socket.assigns.dialing == false
+      assert socket.assigns.dial_notice == "Turn auto-dial on to dial now."
+      assert socket.assigns.dial_setting == nil
+    end
+
+    test "a dial round on an enabled dialer leaves the switch alone" do
+      {:ok, socket} = NetworkLive.mount(%{}, %{}, %Phoenix.LiveView.Socket{})
+
+      socket = %{socket | assigns: Map.merge(socket.assigns, %{active: false})}
+
+      {:noreply, socket} =
+        NetworkLive.handle_info({:dialer_result, :trigger, {:ok, %{}}}, socket)
+
+      assert socket.assigns.dial_notice == "Dial round started."
+      assert socket.assigns.dial_setting == nil
     end
 
     # The click's answer lands, then the immediate tick writes the

@@ -949,21 +949,37 @@ defmodule HighWire.SSB.Sidecar do
   # off, and the persisted setting can still say on (an earlier build
   # turned it on for every profile). A boot that left it on kept an idle
   # client dialing its whole conn_db — hundreds of second-long
-  # handshakes for content nobody asked for — so each boot parks it, and
-  # the Network page's dialer switch is the one thing that dials.
+  # handshakes for content nobody asked for — so a home nobody has chosen
+  # for parks it, and the Network page's switch is what turns it on.
+  #
+  # The park is one-time per home. The engine persists the reader's
+  # choice in overrides.cfg, so parking on every boot would erase that
+  # choice on each launch and engine restart, leaving the reader to turn
+  # dialing back on by hand. A marker in the app home records the one
+  # park: it is this client's own note, not something the engine reads.
+  #
   # Best-effort owner RPC fired once the engine answers: an upstream
   # build without the admin dialer API must not crash the sidecar (log at
   # debug instead), and a slow or wedged engine must not stall the
   # readiness transition. The one-shot SHS dance lives in
   # HighWire.SSB.Admin, shared with the Network page's dialer controls.
   defp park_dialer do
-    spawn(fn ->
-      case Admin.dialer_disable() do
-        {:ok, _} -> Logger.info("sidecar: peer dialer parked")
-        other -> Logger.debug("sidecar: dialer disable skipped: #{inspect(other)}")
-      end
-    end)
+    unless File.exists?(dialer_parked_path()) do
+      spawn(fn ->
+        case Admin.dialer_disable() do
+          {:ok, _} ->
+            _ = File.touch(dialer_parked_path())
+            Logger.info("sidecar: peer dialer parked")
+
+          other ->
+            Logger.debug("sidecar: dialer disable skipped: #{inspect(other)}")
+        end
+      end)
+    end
   end
+
+  @doc false
+  def dialer_parked_path, do: Path.join(HighWire.home_dir(), ".dialer-parked")
 
   defp retry(state, level \\ :info) do
     attempts = state.attempts + 1
