@@ -61,6 +61,7 @@ defmodule HighWireWeb.PostLive do
        reply_pending: false,
        reply_key: nil,
        reply_sent: nil,
+       sent_keys: [],
        like_pending: MapSet.new(),
        like_error: nil,
        mention_suggestions: [],
@@ -76,7 +77,9 @@ defmodule HighWireWeb.PostLive do
   def handle_params(%{"key" => key}, _uri, socket) do
     case Base.url_decode64(key, padding: false) do
       {:ok, raw} when is_binary(raw) ->
-        {:noreply, socket |> load(raw) |> restore_reply(raw)}
+        # A reply this page published belongs to the thread it answered;
+        # arriving somewhere else starts the page with nothing to keep.
+        {:noreply, socket |> assign(sent_keys: []) |> load(raw) |> restore_reply(raw)}
 
       :error ->
         {:noreply, push_navigate(socket, to: "/")}
@@ -122,12 +125,13 @@ defmodule HighWireWeb.PostLive do
   def handle_info({:reply_done, result}, socket) do
     socket =
       case result do
-        {:ok, _key} ->
+        {:ok, key} ->
           # What went out, so its own late echo can be told from a draft.
           sent = String.trim(socket.assigns.reply_body)
 
           socket
           |> assign(reply_body: "", reply_error: nil, reply_key: nil, reply_sent: sent)
+          |> remember_sent(key)
           |> clear_reply()
 
         {:error, reason} ->
@@ -244,13 +248,17 @@ defmodule HighWireWeb.PostLive do
 
   def thread(nil, _assigns), do: {nil, [], true, false}
 
-  # A thread read that never finished is not news about this thread: the
+  # A thread read that has not caught up is not news about this thread: the
   # engine is folding the reply we just published, or the read model is
   # between reloads, and drawing what it did answer drops replies already
   # on screen and seats the rest against a chain it did not finish — the
   # answer lands at the end of the thread, then jumps under its parent on
-  # the next read. Keep the thread we are showing, and ask for the read
-  # again; a finished one replaces it.
+  # the next read. A read is unfinished when the engine says so, and also
+  # when it is complete about the conversation as the view knows it but
+  # lacks the answer this page published: the publish is acked before the
+  # view has folded it in, and a feed that says nothing more would leave
+  # that answer gone until the reader reloaded. Either way, keep the thread
+  # we are showing and ask for the read again; a finished one replaces it.
   #
   # The read's root is not compared with the drawn one: a root walk that
   # could not read a parent answers with the message the path named, which
@@ -261,13 +269,31 @@ defmodule HighWireWeb.PostLive do
   # Public (with @doc false) for direct tests: the decision is pure, and
   # the engine's thread read cannot be made to answer short under test.
   @doc false
-  def thread(%{complete: false}, %{root: root, replies: [_ | _] = drawn}) when not is_nil(root) do
-    {root, drawn, false, true}
+  def thread(post, assigns) do
+    replies = post.replies || []
+    drawn = Map.get(assigns, :replies, [])
+    unsettled? = Map.get(post, :complete, true) == false or missing_sent?(replies, assigns)
+
+    if unsettled? and drawn != [] and not is_nil(Map.get(assigns, :root)) do
+      {assigns.root, drawn, false, true}
+    else
+      {post.root, replies, false, unsettled?}
+    end
   end
 
-  def thread(post, _assigns) do
-    {post.root, post.replies || [], false, Map.get(post, :complete, true) == false}
+  # A reply this page published that the read has not carried yet.
+  defp missing_sent?(replies, assigns) do
+    keys = MapSet.new(replies, & &1["key"])
+    Enum.any?(Map.get(assigns, :sent_keys, []), &(not MapSet.member?(keys, &1)))
   end
+
+  # The key of the reply the engine took, so a read that comes back without
+  # it is not drawn over the thread (see thread/2).
+  defp remember_sent(socket, key) when is_binary(key) do
+    update(socket, :sent_keys, &[key | &1])
+  end
+
+  defp remember_sent(socket, _key), do: socket
 
   # The reader's standing with everyone this thread shows. One read of the
   # store's incoming edges for the whole page, the same trade the feed

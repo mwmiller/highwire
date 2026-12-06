@@ -120,6 +120,44 @@ defmodule HighWireWeb.PostLiveTest do
     end
   end
 
+  describe "a reply this page published" do
+    test "stays on the page through a complete read that does not carry it yet" do
+      root = msg(@alice, "%sent-root=.sha256", "the post")
+      sent = msg(@alice, "%sent-reply=.sha256", "the answer")
+
+      # The engine answered in full, but its thread view has not folded in
+      # the reply just published: the read is complete and, for it, the
+      # answer is not in the conversation yet.
+      post = %{root: root, replies: [], focus: nil, complete: true}
+
+      # The reply stays where it was drawn, and the read is asked again
+      # rather than taken as the thread.
+      assert PostLive.thread(post, %{root: root, replies: [sent], sent_keys: [sent["key"]]}) ==
+               {root, [sent], false, true}
+    end
+
+    test "is let go of once a read carries it" do
+      root = msg(@alice, "%sent-read-root=.sha256", "the post")
+      sent = msg(@alice, "%sent-read=.sha256", "the answer")
+      post = %{root: root, replies: [sent], focus: nil, complete: true}
+
+      assert PostLive.thread(post, %{root: root, replies: [sent], sent_keys: [sent["key"]]}) ==
+               {root, [sent], false, false}
+    end
+
+    test "is remembered when the engine takes it", %{conn: conn} do
+      key = Base.url_encode64("%sent-remember=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+      seed_thread(view, msg(@alice, key, "the post"), [])
+
+      send(view.pid, {:reply_done, {:ok, "%sent-remember-answer=.sha256"}})
+      _ = render(view)
+
+      assert :sys.get_state(view.pid).socket.assigns.sent_keys ==
+               ["%sent-remember-answer=.sha256"]
+    end
+  end
+
   # A reply runs in its own task so the thread keeps rendering while the
   # engine takes it. Wait the box out of its sending state rather than
   # sleeping a fixed span.
