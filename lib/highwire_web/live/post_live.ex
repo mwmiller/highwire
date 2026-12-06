@@ -39,11 +39,10 @@ defmodule HighWireWeb.PostLive do
 
   # A reply this page published is held until a thread read carries it, but
   # not for the page's whole life: an answer the store never produces would
-  # otherwise leave the page asking on its slow timer forever. Twelve asks is
-  # about three minutes at the backoff ceiling, after which the read's own
-  # answer stands. A fresh reply starts the count over.
-  @sent_max_reads 12
-  @sent_max_keys 8
+  # otherwise leave the page asking on its slow timer forever. Three minutes
+  # covers the retry climbing to its ceiling and the reads that follow; past
+  # that the read's own answer stands.
+  @sent_hold_ms 180_000
 
   @impl true
   def mount(_params, _session, socket) do
@@ -70,7 +69,7 @@ defmodule HighWireWeb.PostLive do
        reply_key: nil,
        reply_sent: nil,
        sent_keys: [],
-       sent_reads: 0,
+       sent_since: nil,
        like_pending: MapSet.new(),
        like_error: nil,
        mention_suggestions: [],
@@ -90,7 +89,7 @@ defmodule HighWireWeb.PostLive do
         # arriving somewhere else starts the page with nothing to keep.
         {:noreply,
          socket
-         |> assign(sent_keys: [], sent_reads: 0)
+         |> assign(sent_keys: [], sent_since: nil)
          |> load(raw)
          |> restore_reply(raw)}
 
@@ -182,7 +181,7 @@ defmodule HighWireWeb.PostLive do
 
   # The read we kept a thread for, asked again.
   def handle_info(:retry_thread, socket) do
-    {:noreply, socket |> count_sent_read() |> assign(thread_retry: nil) |> reload()}
+    {:noreply, socket |> assign(thread_retry: nil) |> reload()}
   end
 
   def handle_info(_msg, socket), do: {:noreply, socket}
@@ -194,6 +193,7 @@ defmodule HighWireWeb.PostLive do
   defp load(socket, raw_key) do
     {status, payload} = Timeline.snapshot()
     post = Timeline.post(raw_key)
+    socket = settle_sent(socket, post)
     {root, replies, not_found, retry?} = thread(post, socket.assigns)
     relationships = relationships(payload, root, replies)
 
@@ -301,28 +301,55 @@ defmodule HighWireWeb.PostLive do
   end
 
   # The key of the reply the engine took, so a read that comes back without
-  # it is not drawn over the thread (see thread/2). Only the newest few are
-  # held: an older one has been carried by a read or given up on by then.
+  # it is not drawn over the thread (see thread/2). The hold runs from the
+  # oldest reply still waited on: a fresh answer does not buy time for an
+  # older one the reads keep missing.
   defp remember_sent(socket, key) when is_binary(key) do
+    since =
+      if socket.assigns.sent_keys == [],
+        do: now(),
+        else: socket.assigns.sent_since || now()
+
     socket
-    |> update(:sent_keys, &Enum.take([key | &1], @sent_max_keys))
-    |> assign(sent_reads: 0)
+    |> update(:sent_keys, &[key | &1])
+    |> assign(sent_since: since)
   end
 
   defp remember_sent(socket, _key), do: socket
 
-  # Asks spent on a reply the reads have not carried. Once the budget is
-  # gone the keys are let go, so a complete read is drawn as it comes rather
-  # than held behind an answer the store does not have (see thread/2).
-  defp count_sent_read(%{assigns: %{sent_keys: []}} = socket), do: socket
+  # What the page is still waiting on after this read: a reply the read
+  # carried is answered, and everything held is let go once its hold runs
+  # out, so a complete read is drawn as it comes rather than held behind an
+  # answer the store does not have.
+  defp settle_sent(socket, post) do
+    held = socket.assigns.sent_keys
 
-  defp count_sent_read(socket) do
-    if socket.assigns.sent_reads + 1 >= @sent_max_reads do
-      assign(socket, sent_keys: [], sent_reads: 0)
+    keys =
+      cond do
+        held == [] -> []
+        expired?(socket) -> []
+        true -> Enum.reject(held, &carried?(post, &1))
+      end
+
+    if keys == held do
+      socket
     else
-      update(socket, :sent_reads, &(&1 + 1))
+      assign(socket,
+        sent_keys: keys,
+        sent_since: if(keys == [], do: nil, else: socket.assigns.sent_since)
+      )
     end
   end
+
+  defp expired?(%{assigns: %{sent_since: nil}}), do: false
+  defp expired?(socket), do: now() - socket.assigns.sent_since >= @sent_hold_ms
+
+  defp carried?(post, key) do
+    replies = if is_map(post), do: Map.get(post, :replies) || [], else: []
+    Enum.any?(replies, &(&1["key"] == key))
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   # The reader's standing with everyone this thread shows. One read of the
   # store's incoming edges for the whole page, the same trade the feed
