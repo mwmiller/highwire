@@ -156,6 +156,35 @@ defmodule HighWireWeb.PostLiveTest do
       assert :sys.get_state(view.pid).socket.assigns.sent_keys ==
                ["%sent-remember-answer=.sha256"]
     end
+
+    test "stops being asked for after a bounded number of reads", %{conn: conn} do
+      key = Base.url_encode64("%sent-give-up=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+      seed_thread(view, msg(@alice, key, "the post"), [])
+
+      send(view.pid, {:reply_done, {:ok, "%sent-give-up-answer=.sha256"}})
+      _ = render(view)
+
+      for _ <- 1..12, do: send(view.pid, :retry_thread)
+      _ = render(view)
+
+      # An answer the reads never carry is let go rather than asked for on
+      # the page's slow timer for as long as it is open.
+      assert :sys.get_state(view.pid).socket.assigns.sent_keys == []
+    end
+
+    test "keeps only the newest replies it is waiting on", %{conn: conn} do
+      key = Base.url_encode64("%sent-cap=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+      seed_thread(view, msg(@alice, key, "the post"), [])
+
+      for n <- 1..10, do: send(view.pid, {:reply_done, {:ok, "%sent-cap-#{n}=.sha256"}})
+      _ = render(view)
+
+      sent_keys = :sys.get_state(view.pid).socket.assigns.sent_keys
+      assert length(sent_keys) == 8
+      assert hd(sent_keys) == "%sent-cap-10=.sha256"
+    end
   end
 
   # A reply runs in its own task so the thread keeps rendering while the

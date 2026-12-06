@@ -37,6 +37,14 @@ defmodule HighWireWeb.PostLive do
   @thread_retry_ms 250
   @thread_retry_max_ms 30_000
 
+  # A reply this page published is held until a thread read carries it, but
+  # not for the page's whole life: an answer the store never produces would
+  # otherwise leave the page asking on its slow timer forever. Twelve asks is
+  # about three minutes at the backoff ceiling, after which the read's own
+  # answer stands. A fresh reply starts the count over.
+  @sent_max_reads 12
+  @sent_max_keys 8
+
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(HighWire.PubSub, Timeline.topic())
@@ -62,6 +70,7 @@ defmodule HighWireWeb.PostLive do
        reply_key: nil,
        reply_sent: nil,
        sent_keys: [],
+       sent_reads: 0,
        like_pending: MapSet.new(),
        like_error: nil,
        mention_suggestions: [],
@@ -79,7 +88,11 @@ defmodule HighWireWeb.PostLive do
       {:ok, raw} when is_binary(raw) ->
         # A reply this page published belongs to the thread it answered;
         # arriving somewhere else starts the page with nothing to keep.
-        {:noreply, socket |> assign(sent_keys: []) |> load(raw) |> restore_reply(raw)}
+        {:noreply,
+         socket
+         |> assign(sent_keys: [], sent_reads: 0)
+         |> load(raw)
+         |> restore_reply(raw)}
 
       :error ->
         {:noreply, push_navigate(socket, to: "/")}
@@ -169,7 +182,7 @@ defmodule HighWireWeb.PostLive do
 
   # The read we kept a thread for, asked again.
   def handle_info(:retry_thread, socket) do
-    {:noreply, socket |> assign(thread_retry: nil) |> reload()}
+    {:noreply, socket |> count_sent_read() |> assign(thread_retry: nil) |> reload()}
   end
 
   def handle_info(_msg, socket), do: {:noreply, socket}
@@ -288,12 +301,28 @@ defmodule HighWireWeb.PostLive do
   end
 
   # The key of the reply the engine took, so a read that comes back without
-  # it is not drawn over the thread (see thread/2).
+  # it is not drawn over the thread (see thread/2). Only the newest few are
+  # held: an older one has been carried by a read or given up on by then.
   defp remember_sent(socket, key) when is_binary(key) do
-    update(socket, :sent_keys, &[key | &1])
+    socket
+    |> update(:sent_keys, &Enum.take([key | &1], @sent_max_keys))
+    |> assign(sent_reads: 0)
   end
 
   defp remember_sent(socket, _key), do: socket
+
+  # Asks spent on a reply the reads have not carried. Once the budget is
+  # gone the keys are let go, so a complete read is drawn as it comes rather
+  # than held behind an answer the store does not have (see thread/2).
+  defp count_sent_read(%{assigns: %{sent_keys: []}} = socket), do: socket
+
+  defp count_sent_read(socket) do
+    if socket.assigns.sent_reads + 1 >= @sent_max_reads do
+      assign(socket, sent_keys: [], sent_reads: 0)
+    else
+      update(socket, :sent_reads, &(&1 + 1))
+    end
+  end
 
   # The reader's standing with everyone this thread shows. One read of the
   # store's incoming edges for the whole page, the same trade the feed
