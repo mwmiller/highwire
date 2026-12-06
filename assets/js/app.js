@@ -1343,8 +1343,7 @@ const updateCard = {
   el: null,
   refs: null,
   state: null,
-  listening: false,
-  progress: null,
+  registered: {},
 
   attach(el) {
     this.el = el
@@ -1362,10 +1361,9 @@ const updateCard = {
 
     // Reload and the menu's Dashboard item build a new document, so the
     // answer is read back from the window's own store. A download interrupted
-    // that way keeps running in the backend, so the new document listens for
-    // the same percents and the line carries on from where it was.
+    // that way keeps running in the backend, and this document's own progress
+    // listener picks up the percents from where the line was.
     if (!this.state) this.restore()
-    if (this.state?.kind === "installing") this.watchProgress().catch(() => {})
 
     this.render()
   },
@@ -1388,10 +1386,14 @@ const updateCard = {
     } catch (_) {}
   },
 
+  // A check under way belongs to the document that started it: its answer is
+  // a promise in that page, so it is not carried over, and the next check in
+  // a new document starts from nothing rather than from a question nobody
+  // will answer. Every other state is something the reader can still act on.
   restore() {
     try {
       const saved = JSON.parse(sessionStorage.getItem(this.key) || "null")
-      const kinds = ["checking", "offer", "latest", "installing", "failed", "error"]
+      const kinds = ["offer", "latest", "installing", "failed", "error"]
       if (saved && kinds.includes(saved.kind)) this.state = saved
     } catch (_) {}
   },
@@ -1404,18 +1406,28 @@ const updateCard = {
     this.render()
   },
 
-  // One listener for the window's life, registered the first time a card is
-  // in the page. Asked from the menu, the check answers into whatever card
-  // the page holds, or into the next one if the page changes meanwhile.
+  // One listener each for the window's life, registered the first time a card
+  // is in the page. Asked from the menu, the check answers into whatever card
+  // the page holds, or into the next one if the page changes meanwhile. The
+  // percents are heard from the window's start, so a download begun on one
+  // page, or carried across a reload, moves the line without having to be
+  // subscribed again; they are dropped whenever no install is under way.
   listen() {
-    if (this.listening || !window.__TAURI__) return
-    this.listening = true
+    if (!window.__TAURI__) return
 
-    window.__TAURI__.event
-      .listen("updates://check", () => this.check())
-      .catch(() => {
-        this.listening = false
-      })
+    const events = window.__TAURI__.event
+
+    // A name is claimed before the listen resolves, so a second card asking
+    // while the first is still subscribing does not register the same event
+    // twice, and a failed one is free to be tried again.
+    const once = (name, onEvent) => {
+      if (this.registered[name]) return
+      this.registered[name] = true
+      events.listen(name, onEvent).catch(() => delete this.registered[name])
+    }
+
+    once("updates://check", () => this.check())
+    once("updates://progress", ({payload}) => this.progressed(payload))
   },
 
   async check() {
@@ -1440,41 +1452,28 @@ const updateCard = {
     }
   },
 
-  // A retried download replaces the earlier listener instead of adding a
-  // second one, so events from an abandoned attempt reach nobody.
-  stopProgress() {
-    if (!this.progress) return
-    this.progress()
-    this.progress = null
-  },
-
   async install() {
     this.show({kind: "installing", status: "Downloading…"})
 
     try {
-      await this.watchProgress()
       await window.__TAURI__.core.invoke("install_update")
       this.show({kind: "installing", status: "Installed. Reopening HighWire…"})
     } catch (_) {
-      this.stopProgress()
       this.show({kind: "failed"})
     }
   },
 
   // One event per percent, so the line moves without the window having to
-  // guess whether a silent download is stuck.
-  async watchProgress() {
-    this.stopProgress()
-
-    this.progress = await window.__TAURI__.event.listen("updates://progress", ({payload}) => {
-      if (typeof payload !== "number" || this.state?.kind !== "installing") return
-      this.show({kind: "installing", status: `Downloading… ${payload}%`})
-    })
+  // guess whether a silent download is stuck. A percent from an abandoned
+  // download, or from one the reader has dismissed, lands on a card that is
+  // no longer installing and is ignored.
+  progressed(percent) {
+    if (typeof percent !== "number" || this.state?.kind !== "installing") return
+    this.show({kind: "installing", status: `Downloading… ${percent}%`})
   },
 
   dismiss() {
     this.show(null)
-    this.stopProgress()
   },
 
   render() {
