@@ -1340,29 +1340,34 @@ document.addEventListener("auxclick", e => {
 // on whichever card is in the document and survives the trip between them.
 const updateCard = {
   key: "highwire.update.card",
+  // The answers a later document can still act on. A check or an install
+  // under way is a promise in the document that started it, so it is not
+  // among them: the next document starts with no card rather than one
+  // nothing will ever answer.
+  answers: ["offer", "latest", "failed", "error"],
   el: null,
   refs: null,
   state: null,
   registered: {},
 
   attach(el) {
-    this.el = el
-    this.refs = {
-      version: el.querySelector("[data-update-version]"),
-      status: el.querySelector("[data-update-status]"),
-      install: el.querySelector("[data-update-install]"),
-      later: el.querySelector("[data-update-later]")
-    }
+    if (this.el === el) return this.render()
 
-    this.refs.install.addEventListener("click", () => this.install())
-    this.refs.later.addEventListener("click", () => this.dismiss())
+    this.el = el
+    this.refs = null
+
+    // Delegated from the card itself rather than bound to the two buttons:
+    // the nodes inside are read again on every render, so a patch that
+    // replaces a button cannot leave it without a handler.
+    el.addEventListener("click", event => {
+      if (event.target.closest("[data-update-install]")) this.install()
+      else if (event.target.closest("[data-update-later]")) this.dismiss()
+    })
 
     this.listen()
 
     // Reload and the menu's Dashboard item build a new document, so the
-    // answer is read back from the window's own store. A download interrupted
-    // that way keeps running in the backend, and this document's own progress
-    // listener picks up the percents from where the line was.
+    // last answer is read back from the window's own store.
     if (!this.state) this.restore()
 
     this.render()
@@ -1378,7 +1383,7 @@ const updateCard = {
   // session's window and says nothing after it closes.
   save() {
     try {
-      if (this.state) {
+      if (this.state && this.answers.includes(this.state.kind)) {
         sessionStorage.setItem(this.key, JSON.stringify(this.state))
       } else {
         sessionStorage.removeItem(this.key)
@@ -1386,15 +1391,11 @@ const updateCard = {
     } catch (_) {}
   },
 
-  // A check under way belongs to the document that started it: its answer is
-  // a promise in that page, so it is not carried over, and the next check in
-  // a new document starts from nothing rather than from a question nobody
-  // will answer. Every other state is something the reader can still act on.
   restore() {
     try {
       const saved = JSON.parse(sessionStorage.getItem(this.key) || "null")
-      const kinds = ["offer", "latest", "installing", "failed", "error"]
-      if (saved && kinds.includes(saved.kind)) this.state = saved
+      if (saved && this.answers.includes(saved.kind)) this.state = saved
+      else sessionStorage.removeItem(this.key)
     } catch (_) {}
   },
 
@@ -1408,18 +1409,18 @@ const updateCard = {
 
   // One listener each for the window's life, registered the first time a card
   // is in the page. Asked from the menu, the check answers into whatever card
-  // the page holds, or into the next one if the page changes meanwhile. The
-  // percents are heard from the window's start, so a download begun on one
-  // page, or carried across a reload, moves the line without having to be
-  // subscribed again; they are dropped whenever no install is under way.
+  // the page holds. The percents are heard from the window's start, so a
+  // download begun on one page, or carried across a reload, moves the line
+  // without being subscribed again; they are dropped whenever no install is
+  // under way.
   listen() {
     if (!window.__TAURI__) return
 
     const events = window.__TAURI__.event
 
-    // A name is claimed before the listen resolves, so a second card asking
-    // while the first is still subscribing does not register the same event
-    // twice, and a failed one is free to be tried again.
+    // A name is claimed before its listener is asked for, so a page change
+    // never registers it twice, and one whose subscribe fails is free to be
+    // tried again on the next card.
     const once = (name, onEvent) => {
       if (this.registered[name]) return
       this.registered[name] = true
@@ -1464,9 +1465,9 @@ const updateCard = {
   },
 
   // One event per percent, so the line moves without the window having to
-  // guess whether a silent download is stuck. A percent from an abandoned
-  // download, or from one the reader has dismissed, lands on a card that is
-  // no longer installing and is ignored.
+  // guess whether a silent download is stuck. A percent that arrives after an
+  // attempt has ended lands on a card that is no longer installing and is
+  // ignored.
   progressed(percent) {
     if (typeof percent !== "number" || this.state?.kind !== "installing") return
     this.show({kind: "installing", status: `Downloading… ${percent}%`})
@@ -1478,12 +1479,19 @@ const updateCard = {
 
   render() {
     const el = this.el
-    const refs = this.refs
+    if (!el) return
+
+    // Read the card's nodes on every render: a patch can replace any of
+    // them, and a reference kept from mount would then write off the page.
+    const refs = (this.refs = {
+      version: el.querySelector("[data-update-version]"),
+      status: el.querySelector("[data-update-status]"),
+      install: el.querySelector("[data-update-install]"),
+      later: el.querySelector("[data-update-later]")
+    })
     const state = this.state
 
-    if (!el || !refs) return
-
-    if (!state) {
+    if (!state || !refs.version || !refs.status || !refs.install || !refs.later) {
       el.classList.add("hidden")
       return
     }
@@ -1536,10 +1544,11 @@ const UpdateBanner = {
   },
 
   // A page re-render patches the card's own markup back to its defaults, so
-  // the remembered answer is put back on the element after every patch.
+  // the remembered answer is put back on the element after every patch, and
+  // the element in the document is the one it is put back on.
   updated() {
     if (!window.__TAURI__) return
-    updateCard.render()
+    updateCard.attach(this.el)
   },
 
   destroyed() {
