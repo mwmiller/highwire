@@ -2216,14 +2216,30 @@ defmodule HighWire.Timeline do
     end
   end
 
-  # Depth-first, oldest answer first at each level: a reply is drawn
+  # The newest message in a reply's branch, the reply itself included.
+  # Every message is grouped under exactly one parent, so a walk down from
+  # the head never reaches a message twice: a parent cycle has no way in
+  # from the root, and the recursion needs no visited set.
+  defp latest_reply(children, msg) do
+    children
+    |> Map.get(msg["key"], [])
+    |> Enum.reduce(bump_ts(msg), fn child, latest ->
+      max(latest, latest_reply(children, child))
+    end)
+  end
+
+  # Depth-first, oldest conversation first at each level: a reply is drawn
   # before the answers to it, and an answer is never further up the page
-  # than the message it answers. `seen` ends a parent cycle, and the
-  # indentation stops at the root-walk bound however deep the chain runs.
+  # than the message it answers. Siblings are ordered by the newest message
+  # in their branch rather than by their own timestamps, so a branch that
+  # kept being answered stays below an older message that started later and
+  # the thread's last row is its newest reply. `seen` ends a parent cycle,
+  # and the indentation stops at the root-walk bound however deep the chain
+  # runs.
   defp walk_thread(children, key, depth, seen, acc) do
     children
     |> Map.get(key, [])
-    |> Enum.sort_by(fn m -> {bump_ts(m), m["key"]} end)
+    |> Enum.sort_by(fn m -> {latest_reply(children, m), bump_ts(m), m["key"]} end)
     |> Enum.reduce({seen, acc}, fn m, {seen, acc} ->
       reply_key = m["key"]
 

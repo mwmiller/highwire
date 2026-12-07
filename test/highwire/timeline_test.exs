@@ -2849,7 +2849,7 @@ defmodule HighWire.TimelineTest do
              ]
     end
 
-    test "a reply just published under a reply seats under it, not at the end" do
+    test "a reply just published under a reply seats under it, not at its level" do
       # The click on Reply under an extant reply publishes an answer with
       # root at the thread's head and branch at the reply picked, and the
       # engine's thread view hands a just-published message over last. The
@@ -2885,10 +2885,62 @@ defmodule HighWire.TimelineTest do
       st = %{client: client, messages: %{messages: [root, first, later, answer]}}
       {:reply, post, _st} = Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
 
+      # The answer makes %one's branch the one that last spoke, so it is
+      # drawn after the quieter %two it had started before.
       assert Enum.map(post.replies, &{&1["key"], &1.thread_depth}) == [
+               {"%two=.sha256", 0},
                {"%one=.sha256", 0},
-               {"%n=.sha256", 1},
-               {"%two=.sha256", 0}
+               {"%n=.sha256", 1}
+             ]
+    end
+
+    test "the thread ends with its newest reply, not a root reply that started later" do
+      # A branch that kept being answered belongs at the end of the
+      # thread. Ordering siblings by their own timestamps put a quiet root
+      # reply that started later below that whole branch, so the page ended
+      # on a message older than the answers drawn above it.
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      quiet =
+        msg("@b=.ed25519", "%q=.sha256", 2_000, %{
+          "type" => "post",
+          "text" => "quiet",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      started =
+        msg("@c=.ed25519", "%s=.sha256", 2_500, %{
+          "type" => "post",
+          "text" => "started",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      later =
+        msg("@d=.ed25519", "%l=.sha256", 3_000, %{
+          "type" => "post",
+          "text" => "later",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      answer =
+        msg("@e=.ed25519", "%n=.sha256", 4_000, %{
+          "type" => "post",
+          "text" => "answer",
+          "root" => "%r=.sha256",
+          "branch" => ["%s=.sha256"]
+        })
+
+      st = %{client: nil, messages: %{messages: [root, quiet, started, later, answer]}}
+      {:reply, post, _st} = Timeline.handle_call({:post, "%r=.sha256"}, {self(), make_ref()}, st)
+
+      assert Enum.map(post.replies, &{&1["key"], &1.thread_depth}) == [
+               {"%q=.sha256", 0},
+               {"%l=.sha256", 0},
+               {"%s=.sha256", 0},
+               {"%n=.sha256", 1}
              ]
     end
 

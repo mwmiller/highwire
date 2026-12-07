@@ -634,9 +634,13 @@ defmodule HighWireWeb.PostLive do
     if key && reply_in_thread?(assigns.replies, key), do: key, else: assigns.root["key"]
   end
 
-  defp live_reply_key(nil, _replies), do: nil
+  # The picked reply while it is still in the thread. Public (with
+  # @doc false) for direct tests: the page's focus comes from the engine's
+  # thread read, which cannot be made to name a reply under test.
+  @doc false
+  def live_reply_key(nil, _replies), do: nil
 
-  defp live_reply_key(key, replies) do
+  def live_reply_key(key, replies) do
     if reply_in_thread?(replies, key), do: key, else: nil
   end
 
@@ -646,25 +650,21 @@ defmodule HighWireWeb.PostLive do
   end
 
   # The reply box comes back the way the reader left it, branch and all:
-  # a picked message is part of what they were writing.
+  # a picked message is part of what they were writing. With no draft, it
+  # answers the message the page opened at, as long as that message is
+  # still here: a reader who arrived at a reply is looking at it.
   defp restore_reply(socket, raw_key) do
     if socket.assigns.reply_body == "" and is_binary(socket.assigns.self_id) do
       case Drafts.get(socket.assigns.self_id, Drafts.reply_key(raw_key)) do
         %{"body" => body} = draft when is_binary(body) ->
-          branch = Map.get(draft, "branch")
-
           socket
           |> assign(reply_body: body)
-          |> assign(
-            reply_key:
-              if(is_binary(branch) and reply_in_thread?(socket.assigns.replies, branch),
-                do: branch,
-                else: nil
-              )
-          )
+          |> assign(reply_key: live_reply_key(Map.get(draft, "branch"), socket.assigns.replies))
 
         _none ->
-          socket
+          assign(socket,
+            reply_key: live_reply_key(socket.assigns.focus_key, socket.assigns.replies)
+          )
       end
     else
       socket
@@ -914,7 +914,11 @@ defmodule HighWireWeb.PostLive do
           Nothing loaded. This message may not have arrived yet.
         </p>
       </:rail>
-      <section class="flex-1 overflow-y-auto">
+      <%!-- Positioned so the absolutely placed, visually hidden labels
+      inside the composer anchor to this scrolling column. Anchored to
+      the document instead, one of them would sit at the thread's full
+      height and stretch the page past the window. --%>
+      <section class="relative flex-1 overflow-y-auto">
         <div class="mx-auto max-w-2xl px-6 py-6">
           <div :if={@not_found} class="text-sm text-dim">
             That message hasn't arrived yet.

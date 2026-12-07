@@ -285,6 +285,22 @@ defmodule HighWireWeb.PostLiveTest do
       refute html =~ ~s(id="reply-target")
     end
 
+    test "a page opened at a reply answers that reply" do
+      root = msg(@alice, "%reply-default-root=.sha256", "the post")
+      answer = msg(@alice, "%reply-default-answer=.sha256", "the answer")
+
+      # The composer's default target is the message the page opened at,
+      # while that message is a reply in the thread, so the answer nests
+      # under it wherever the thread is read.
+      assert PostLive.live_reply_key(answer["key"], [answer]) == answer["key"]
+
+      # Opened at the head, or at a message no longer on the page: the
+      # thread, as before.
+      assert PostLive.live_reply_key(root["key"], [answer]) == nil
+      assert PostLive.live_reply_key("%reply-default-gone=.sha256", [answer]) == nil
+      assert PostLive.live_reply_key(nil, [answer]) == nil
+    end
+
     test "the reply box opens the mention popup", %{conn: conn} do
       alice = @alice
       key = Base.url_encode64("%reply-mentions=.sha256", padding: false)

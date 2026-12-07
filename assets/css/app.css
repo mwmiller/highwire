@@ -113,8 +113,14 @@
 @layer base {
   /* The window itself never scrolls: every page is a fixed shell whose
      contents scroll inside it. The document keeps no scrollbar of its
-     own, so the app window has nothing to draw on the outside. */
+     own, so the app window has nothing to draw on the outside. Pinning the
+     root to the viewport is what enforces it: an overflow-hidden document
+     is still scrollable to script, so one stray scrollIntoView deep in a
+     page would drag the whole shell up. Fixed, its scroll range is the
+     viewport itself and stays at zero. */
   html {
+    position: fixed;
+    inset: 0;
     overflow: hidden;
   }
   h1 {
