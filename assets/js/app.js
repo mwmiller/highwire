@@ -636,6 +636,14 @@ const LandOn = {
 // thread, so the press brings the box into view and puts the caret in
 // it. The picked key rides on the element, so picking a different reply
 // runs this again even though the composer stayed mounted.
+//
+// A target that is already there when the page arrives — an opened reply
+// link, or a restored draft's branch — is where the reader is starting,
+// not something they just pressed. The server marks those arrivals with
+// data-focus="false": the mark is taken as handled so later renders
+// leave it alone, but the composer neither scrolls nor takes focus, which
+// would fight the landing on the named reply and open the keyboard on a
+// phone before anything has been read.
 const ReplyTarget = {
   mounted() {
     this.focusComposer()
@@ -647,6 +655,7 @@ const ReplyTarget = {
     const key = this.el.dataset.target
     if (!key || key === this.picked) return
     this.picked = key
+    if (this.el.dataset.focus !== "true") return
     const box = document.getElementById("reply-body")
     if (!box) return
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches

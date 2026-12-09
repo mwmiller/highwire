@@ -67,6 +67,7 @@ defmodule HighWireWeb.PostLive do
        reply_error: nil,
        reply_pending: false,
        reply_key: nil,
+       reply_focus: false,
        reply_sent: nil,
        sent_keys: [],
        sent_since: nil,
@@ -89,7 +90,7 @@ defmodule HighWireWeb.PostLive do
         # arriving somewhere else starts the page with nothing to keep.
         {:noreply,
          socket
-         |> assign(sent_keys: [], sent_since: nil)
+         |> assign(sent_keys: [], sent_since: nil, reply_focus: false)
          |> load(raw)
          |> restore_reply(raw)}
 
@@ -142,7 +143,13 @@ defmodule HighWireWeb.PostLive do
           sent = String.trim(socket.assigns.reply_body)
 
           socket
-          |> assign(reply_body: "", reply_error: nil, reply_key: nil, reply_sent: sent)
+          |> assign(
+            reply_body: "",
+            reply_error: nil,
+            reply_key: nil,
+            reply_focus: false,
+            reply_sent: sent
+          )
           |> remember_sent(key)
           |> clear_reply()
 
@@ -502,7 +509,10 @@ defmodule HighWireWeb.PostLive do
         {:noreply, socket}
 
       reply_in_thread?(socket.assigns.replies, key) ->
-        {:noreply, socket |> assign(reply_key: key, mention_suggestions: []) |> save_reply()}
+        {:noreply,
+         socket
+         |> assign(reply_key: key, reply_focus: true, mention_suggestions: [])
+         |> save_reply()}
 
       true ->
         {:noreply, socket}
@@ -510,7 +520,7 @@ defmodule HighWireWeb.PostLive do
   end
 
   def handle_event("reply-root", _params, socket) do
-    {:noreply, socket |> assign(reply_key: nil) |> save_reply()}
+    {:noreply, socket |> assign(reply_key: nil, reply_focus: false) |> save_reply()}
   end
 
   def handle_event("reply", params, socket) do
@@ -653,23 +663,41 @@ defmodule HighWireWeb.PostLive do
   # a picked message is part of what they were writing. With no draft, it
   # answers the message the page opened at, as long as that message is
   # still here: a reader who arrived at a reply is looking at it.
+  #
+  # The target this arrival picks never asks for the composer's focus:
+  # nothing was pressed, so the page leaves the reader where the landing
+  # put them and does not open a keyboard.
   defp restore_reply(socket, raw_key) do
     if socket.assigns.reply_body == "" and is_binary(socket.assigns.self_id) do
-      case Drafts.get(socket.assigns.self_id, Drafts.reply_key(raw_key)) do
-        %{"body" => body} = draft when is_binary(body) ->
-          socket
-          |> assign(reply_body: body)
-          |> assign(reply_key: live_reply_key(Map.get(draft, "branch"), socket.assigns.replies))
+      draft = Drafts.get(socket.assigns.self_id, Drafts.reply_key(raw_key))
 
-        _none ->
-          assign(socket,
-            reply_key: live_reply_key(socket.assigns.focus_key, socket.assigns.replies)
-          )
-      end
+      body =
+        case draft do
+          %{"body" => body} when is_binary(body) -> body
+          _none -> socket.assigns.reply_body
+        end
+
+      socket
+      |> assign(
+        reply_body: body,
+        reply_key: restored_reply_key(draft, socket.assigns.focus_key, socket.assigns.replies),
+        reply_focus: false
+      )
     else
       socket
     end
   end
+
+  # The message the composer answers when the page arrives: the branch the
+  # saved draft was written under, or, with no draft, the message the path
+  # named. Either is dropped when it is no longer in the thread. Public
+  # (with @doc false) for direct tests: the page's replies come from the
+  # engine's thread read, which cannot be made to name them under test.
+  @doc false
+  def restored_reply_key(nil, focus_key, replies), do: live_reply_key(focus_key, replies)
+
+  def restored_reply_key(draft, _focus_key, replies) when is_map(draft),
+    do: live_reply_key(Map.get(draft, "branch"), replies)
 
   defp save_reply(socket) do
     with id when is_binary(id) <- socket.assigns.self_id,
@@ -1134,6 +1162,7 @@ defmodule HighWireWeb.PostLive do
                 id="reply-target"
                 phx-hook="ReplyTarget"
                 data-target={@reply_key}
+                data-focus={to_string(@reply_focus)}
                 class="mb-2 flex flex-wrap items-center gap-2 text-xs"
               >
                 <span class="text-dim">

@@ -280,6 +280,10 @@ defmodule HighWireWeb.PostLiveTest do
       assert html =~ "Alice Smith"
       assert html =~ ~s(aria-pressed="true")
 
+      # The press is what asks for the composer: the target carries the
+      # focus mark so the box comes into view and takes the caret.
+      assert html =~ ~s(data-focus="true")
+
       # The way back to the thread is right there in the composer.
       html = view |> element(~s(#reply-target button[phx-click="reply-root"])) |> render_click()
       refute html =~ ~s(id="reply-target")
@@ -676,6 +680,57 @@ defmodule HighWireWeb.PostLiveTest do
       )
 
       refute render(view) =~ ~s(phx-hook="LandOn")
+    end
+
+    test "a page opened at a reply targets it without taking the landing", %{conn: conn} do
+      alice = @alice
+      key = Base.url_encode64("%arrive-reply=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+
+      answer = msg(alice, "%arrive-reply-answer=.sha256", "the answer")
+
+      seed_thread(
+        view,
+        msg(alice, "%arrive-reply=.sha256", "the post"),
+        [answer],
+        focus_key: answer["key"],
+        reply_key: answer["key"],
+        profiles: %{alice => %{name: "Alice Smith", image: nil}}
+      )
+
+      html = render(view)
+
+      # The target an arrival picks (its decision is covered by
+      # restored_reply_key below) renders without the focus mark: the
+      # composer stays where it is instead of scrolling itself into view
+      # and opening the keyboard.
+      assert html =~ ~s(id="reply-target")
+      assert html =~ ~s(data-target="#{answer["key"]}")
+      assert html =~ ~s(data-focus="false")
+    end
+
+    test "the composer's target on arrival is the draft's branch, else the opened reply" do
+      root = msg(@alice, "%arrive-decision-root=.sha256", "the post")
+      answer = msg(@alice, "%arrive-decision-answer=.sha256", "the answer")
+
+      # A saved draft comes back under the branch it was written under.
+      assert PostLive.restored_reply_key(%{"branch" => answer["key"]}, nil, [answer]) ==
+               answer["key"]
+
+      # That branch wins over the message the path named.
+      assert PostLive.restored_reply_key(%{"branch" => answer["key"]}, root["key"], [answer]) ==
+               answer["key"]
+
+      # A branch no longer in the thread leaves the composer on the thread.
+      assert PostLive.restored_reply_key(%{"branch" => "%arrive-decision-gone=.sha256"}, nil, [
+               answer
+             ]) == nil
+
+      # With no draft at all, the page answers the reply it opened at, and
+      # the thread when it opened at the head or at nothing it can name.
+      assert PostLive.restored_reply_key(nil, answer["key"], [answer]) == answer["key"]
+      assert PostLive.restored_reply_key(nil, root["key"], [answer]) == nil
+      assert PostLive.restored_reply_key(nil, nil, [answer]) == nil
     end
   end
 
