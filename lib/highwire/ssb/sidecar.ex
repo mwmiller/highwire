@@ -964,17 +964,17 @@ defmodule HighWire.SSB.Sidecar do
   # readiness transition. The one-shot SHS dance lives in
   # HighWire.SSB.Admin, shared with the Network page's dialer controls.
   defp park_dialer do
-    unless File.exists?(dialer_parked_path()) do
-      spawn(fn ->
-        case Admin.dialer_disable() do
-          {:ok, _} ->
-            _ = File.touch(dialer_parked_path())
-            Logger.info("sidecar: peer dialer parked")
+    unless File.exists?(dialer_parked_path()), do: spawn(&disable_dialer_once/0)
+  end
 
-          other ->
-            Logger.debug("sidecar: dialer disable skipped: #{inspect(other)}")
-        end
-      end)
+  defp disable_dialer_once do
+    case Admin.dialer_disable() do
+      {:ok, _} ->
+        _ = File.touch(dialer_parked_path())
+        Logger.info("sidecar: peer dialer parked")
+
+      other ->
+        Logger.debug("sidecar: dialer disable skipped: #{inspect(other)}")
     end
   end
 
