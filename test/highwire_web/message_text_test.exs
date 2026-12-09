@@ -67,6 +67,10 @@ defmodule HighWireWeb.MessageTextTest do
       short = HighWire.Avatar.short_id(bob)
 
       assert MessageText.describe(msg(%{"type" => "about", "about" => bob, "name" => "Bob"})) ==
+               "set #{short}'s display name to Bob"
+
+      # A name that is set to nothing says nothing more than the act.
+      assert MessageText.describe(msg(%{"type" => "about", "about" => bob, "name" => ""})) ==
                "set #{short}'s display name"
 
       assert MessageText.describe(
@@ -88,7 +92,7 @@ defmodule HighWireWeb.MessageTextTest do
       end
 
       assert MessageText.describe(about.(%{"about" => me, "name" => "Maya"})) ==
-               "set their display name"
+               "set their display name to Maya"
 
       assert MessageText.describe(about.(%{"about" => me, "description" => "hello"})) ==
                "wrote their bio"

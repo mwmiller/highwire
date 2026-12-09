@@ -221,7 +221,7 @@ defmodule HighWireWeb.MessageText do
       end
 
     cond do
-      is_binary(c["name"]) -> "set #{whose} display name"
+      is_binary(c["name"]) -> "set #{whose} display name#{set_to(c["name"])}"
       is_binary(c["description"]) -> "wrote #{whose} bio"
       true -> "updated #{whose} profile"
     end
@@ -229,11 +229,16 @@ defmodule HighWireWeb.MessageText do
 
   defp about_label(c, _msg, _ctx) do
     cond do
-      Map.has_key?(c, "name") -> "set a display name"
+      Map.has_key?(c, "name") -> "set a display name#{set_to(c["name"])}"
       Map.has_key?(c, "description") -> "wrote a bio"
       true -> "updated a profile"
     end
   end
+
+  # The name an about message carries, said as the thing the name was set
+  # to. A message that carries no name of its own keeps the plain phrase.
+  defp set_to(name) when is_binary(name) and name != "", do: " to #{name}"
+  defp set_to(_name), do: ""
 
   # A like carries its target as a link. The row ctx maps message keys to
   # authors, so name the liker's target where it is known and keep the
