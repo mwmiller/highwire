@@ -1527,14 +1527,16 @@ defmodule HighWire.Timeline do
 
   # The engine's method list, read once for this connection. The client
   # pid rides in the record: a reconnect is a new engine process, whose
-  # manifest is read again rather than inherited from the old one.
+  # manifest is read again rather than inherited from the old one. A read
+  # that fails is not kept, so the next poll tries again.
   defp ensure_manifest(%{client: client} = state) when is_pid(client) do
     if Map.get(state, :manifest_client) == client do
       state
     else
-      state
-      |> Map.put(:manifest_client, client)
-      |> Map.put(:manifest, fetch_manifest(client) || :unknown)
+      case fetch_manifest(client) do
+        nil -> state
+        manifest -> state |> Map.put(:manifest_client, client) |> Map.put(:manifest, manifest)
+      end
     end
   end
 
@@ -1573,7 +1575,7 @@ defmodule HighWire.Timeline do
   # that will not answer one is not the same as a broken engine: the
   # calls go out as they always have and the engine's own answer decides.
   defp fetch_manifest(client) do
-    case Client.call(client, ["manifest"], [], 2_000) do
+    case Client.call(client, ["manifest"], [], 10_000) do
       {:ok, %{} = manifest} -> manifest
       _ -> nil
     end
@@ -3006,7 +3008,7 @@ defmodule HighWire.Timeline do
       fetch_network(
         Map.get(state, :client),
         Map.get(state, :peer_meta, %{}),
-        Map.get(state, :manifest)
+        Map.get(state, :manifest) || :unknown
       )
 
     cache_connections(new_net)

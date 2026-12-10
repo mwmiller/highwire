@@ -28,8 +28,16 @@ defmodule HighWireWeb.NetworkLiveTest do
     def handle_call({:call, name, _args}, _from, {table, owner} = state) do
       key = Enum.join(name, ".")
       if is_pid(owner), do: send(owner, {:poll, key})
-      {:reply, Map.get(table, key, {:error, :methodnotfound}), state}
+      {:reply, lookup(table, key), state}
     end
+
+    # The table is a map, or an Agent that holds one when a test changes
+    # a reply between polls.
+    defp lookup(table, key) when is_map(table),
+      do: Map.get(table, key, {:error, :methodnotfound})
+
+    defp lookup(agent, key),
+      do: Agent.get(agent, &Map.get(&1, key, {:error, :methodnotfound}))
   end
 
   setup do
@@ -947,6 +955,34 @@ defmodule HighWireWeb.NetworkLiveTest do
       down = PollClient.start(table, self())
       {:noreply, _state} = Timeline.handle_info({:network, 1}, %{state | client: down})
       assert_received {:poll, "manifest"}
+    end
+
+    test "a read that fails is tried again on the next poll" do
+      {:ok, table} = Agent.start_link(fn -> %{"manifest" => {:error, :timeout}} end)
+
+      up = PollClient.start(table, self())
+      {:noreply, state} = Timeline.handle_info({:network, 1}, network_poll_state(up))
+      assert state.network["seeded"]
+
+      Agent.update(table, fn table ->
+        table
+        |> Map.put("manifest", {:ok, %{"admin" => %{"peers" => %{"connected" => "async"}}}})
+        |> Map.put("admin.peers.connected", {:ok, [%{"id" => "@x=.ed25519"}]})
+      end)
+
+      flush_polls()
+      {:noreply, state} = Timeline.handle_info({:network, 1}, state)
+
+      assert_received {:poll, "manifest"}
+      refute Map.has_key?(state.network, "partial")
+    end
+  end
+
+  defp flush_polls do
+    receive do
+      {:poll, _} -> flush_polls()
+    after
+      0 -> :ok
     end
   end
 
