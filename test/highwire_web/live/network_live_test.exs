@@ -14,17 +14,21 @@ defmodule HighWireWeb.NetworkLiveTest do
     @moduledoc false
     use GenServer
 
-    def start(table) do
-      {:ok, pid} = GenServer.start_link(__MODULE__, table)
+    # A caller that passes itself hears {:poll, name} for every RPC that
+    # goes out, so a test can pin which calls a poll makes.
+    def start(table, owner \\ nil) do
+      {:ok, pid} = GenServer.start_link(__MODULE__, {table, owner})
       pid
     end
 
     @impl true
-    def init(table), do: {:ok, table}
+    def init({table, owner}), do: {:ok, {table, owner}}
 
     @impl true
-    def handle_call({:call, name, _args}, _from, table) do
-      {:reply, Map.get(table, Enum.join(name, "."), {:error, :methodnotfound}), table}
+    def handle_call({:call, name, _args}, _from, {table, owner} = state) do
+      key = Enum.join(name, ".")
+      if is_pid(owner), do: send(owner, {:poll, key})
+      {:reply, Map.get(table, key, {:error, :methodnotfound}), state}
     end
   end
 
@@ -915,6 +919,34 @@ defmodule HighWireWeb.NetworkLiveTest do
       assert html =~ ~s(href="#connections")
       assert html =~ ~s(href="#known-peers")
       assert html =~ ~s(href="#dials")
+    end
+  end
+
+  # The manifest is the engine's account of what it answers. Read once per
+  # connection and reused, so a poll never asks again for a method the
+  # engine has already said it does not serve.
+  describe "the engine's method list" do
+    test "is read once per connection, and again for a new one" do
+      table = %{
+        "manifest" => {:ok, %{"gossip" => %{"peers" => "async"}}},
+        "gossip.peers" => {:ok, %{"enabled" => true, "connections" => [], "dialTry" => []}},
+        "admin.peers.known" => {:ok, []}
+      }
+
+      up = PollClient.start(table, self())
+      {:noreply, state} = Timeline.handle_info({:network, 1}, network_poll_state(up))
+
+      assert_received {:poll, "manifest"}
+
+      # The next poll of the same connection reuses what it read.
+      {:noreply, state} = Timeline.handle_info({:network, 1}, state)
+      refute_received {:poll, "manifest"}
+
+      # A reconnect hands over a new client, whose engine has its own
+      # method list, so that one is read again.
+      down = PollClient.start(table, self())
+      {:noreply, _state} = Timeline.handle_info({:network, 1}, %{state | client: down})
+      assert_received {:poll, "manifest"}
     end
   end
 

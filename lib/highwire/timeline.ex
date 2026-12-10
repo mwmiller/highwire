@@ -993,6 +993,9 @@ defmodule HighWire.Timeline do
     state = %{
       status: :connecting,
       client: nil,
+      # The engine's method list and the connection it was read on.
+      manifest: nil,
+      manifest_client: nil,
       self_id: nil,
       contacts_ref: nil,
       contacts_primed?: false,
@@ -1522,17 +1525,38 @@ defmodule HighWire.Timeline do
 
   defp active?(state), do: map_size(state.active) > 0
 
-  # gossip.peers is the whole report in one call. Public (with @doc
-  # false) so tests can drive the assembly without a live engine.
+  # The engine's method list, read once for this connection. The client
+  # pid rides in the record: a reconnect is a new engine process, whose
+  # manifest is read again rather than inherited from the old one.
+  defp ensure_manifest(%{client: client} = state) when is_pid(client) do
+    if Map.get(state, :manifest_client) == client do
+      state
+    else
+      state
+      |> Map.put(:manifest_client, client)
+      |> Map.put(:manifest, fetch_manifest(client) || :unknown)
+    end
+  end
+
+  defp ensure_manifest(state), do: state
+
+  # gossip.peers is the whole report in one call, when the engine has it.
+  # Build the report from the manifest the engine publishes: read once per
+  # connection, and each call asks only for a method the manifest lists.
+  # `manifest` is nil on first use (read here), :unknown when the engine
+  # would not answer one. Public (with @doc false) so tests can drive the
+  # assembly without a live engine.
   @doc false
-  def fetch_network(client, peer_meta \\ %{}) do
+  def fetch_network(client, peer_meta \\ %{}, manifest \\ nil) do
     if is_pid(client) and Process.alive?(client) do
-      case gossip_report(client) do
+      manifest = manifest || fetch_manifest(client) || :unknown
+
+      case gossip_report(client, manifest) do
         nil ->
-          merge_cache_into_report(fallback_report(client, peer_meta), peer_meta)
+          merge_cache_into_report(fallback_report(client, peer_meta, manifest), peer_meta)
 
         net ->
-          net = Map.put(net, "knownPeers", fetch_known_peers(client))
+          net = Map.put(net, "knownPeers", fetch_known_peers(client, manifest))
           peer_meta = update_dial_outcomes(peer_meta, net)
           merge_cache_into_report(net, peer_meta)
       end
@@ -1545,41 +1569,52 @@ defmodule HighWire.Timeline do
       HighWire.PeersMeta.seed_report(peer_meta)
   end
 
-  defp gossip_report(client) do
-    case Client.call(client, ["gossip", "peers"], [], 2_000) do
+  # The method list the engine serves, nested by namespace. An engine
+  # that will not answer one is not the same as a broken engine: the
+  # calls go out as they always have and the engine's own answer decides.
+  defp fetch_manifest(client) do
+    case Client.call(client, ["manifest"], [], 2_000) do
+      {:ok, %{} = manifest} -> manifest
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
+
+  defp gossip_report(client, manifest) do
+    case call_listed(client, manifest, ["gossip", "peers"]) do
       {:ok, net} when is_map(net) -> net
       _ -> nil
     end
   end
 
-  # An erlbutt without gossip.peers (upstream as of ace112d): build the
-  # same dashboard out of the admin namespace alone. Dialer state and
-  # live connections are present there; candidate counts and dial
-  # history are not, so the report omits them — "partial" marks it and
-  # the view renders what it gets. Neither RPC answering leaves a cache-
-  # seeded report rather than nil: the engine being down is not the same
-  # as having no peers, and the constellation should still open on the
-  # peers the last working session knew. "seeded" marks it, so the view
-  # can say the numbers are the cache's and not the engine's.
-  defp fallback_report(client, peer_meta) do
+  # An engine without gossip.peers: build the same dashboard out of
+  # whatever else its manifest lists — on erlbutt, the admin namespace.
+  #
+  # "partial" says the engine still owes something: it lists gossip.peers
+  # and did not answer, or it serves no manifest. An engine whose manifest
+  # leaves gossip.peers out gives the whole report. Neither RPC answering
+  # leaves a cache-seeded report rather than nil: the engine being down is
+  # not the same as having no peers. "seeded" marks it.
+  defp fallback_report(client, peer_meta, manifest) do
     {enabled, dialer_answered} =
-      case Client.call(client, ["admin", "dialer", "status"], [], 2_000) do
+      case call_listed(client, manifest, ["admin", "dialer", "status"]) do
         {:ok, %{"enabled" => value}} when is_boolean(value) -> {value, true}
         {:ok, _other} -> {nil, true}
         _ -> {nil, false}
       end
 
-    {connections, connected_answered} = connected_ids(client)
-    known = fetch_known_peers(client)
+    {connections, connected_answered} = connected_ids(client, manifest)
+    known = fetch_known_peers(client, manifest)
 
     if dialer_answered or connected_answered do
       report = %{
         "connections" => connections,
         "knownPeers" => known,
-        "dialTry" => [],
-        "partial" => true
+        "dialTry" => []
       }
 
+      report = if partial_report?(manifest), do: Map.put(report, "partial", true), else: report
       if is_nil(enabled), do: report, else: Map.put(report, "enabled", enabled)
     else
       HighWire.PeersMeta.seed_report(peer_meta)
@@ -1588,10 +1623,15 @@ defmodule HighWire.Timeline do
     _, _ -> HighWire.PeersMeta.seed_report(peer_meta)
   end
 
+  defp partial_report?(manifest) when is_map(manifest),
+    do: manifest_method?(manifest, ["gossip", "peers"])
+
+  defp partial_report?(_manifest), do: true
+
   # admin.peers.connected answers one-entry [{id}] rows; unwrapped to
   # the plain id list gossip.peers hands out.
-  defp connected_ids(client) do
-    case Client.call(client, ["admin", "peers", "connected"], [], 2_000) do
+  defp connected_ids(client, manifest) do
+    case call_listed(client, manifest, ["admin", "peers", "connected"]) do
       {:ok, rows} when is_list(rows) ->
         ids =
           Enum.flat_map(rows, fn
@@ -1612,14 +1652,41 @@ defmodule HighWire.Timeline do
   # 10s network refresh so the /network dashboard renders it with the
   # live report. Engines predating the admin namespace answer a method
   # error; the book simply stays empty.
-  defp fetch_known_peers(client) do
-    case Client.call(client, ["admin", "peers", "known"], [], 2_000) do
+  defp fetch_known_peers(client, manifest) do
+    case call_listed(client, manifest, ["admin", "peers", "known"]) do
       {:ok, peers} when is_list(peers) -> Enum.filter(peers, &is_map/1)
       _ -> []
     end
   catch
     _, _ -> []
   end
+
+  # Ask for a method only when the engine's manifest lists it. Without a
+  # manifest (:unknown) there is nothing to go on, so the call goes out
+  # as it always has and the engine's own answer decides.
+  defp call_listed(client, :unknown, name), do: Client.call(client, name, [], 2_000)
+
+  defp call_listed(client, manifest, name) do
+    if manifest_method?(manifest, name) do
+      Client.call(client, name, [], 2_000)
+    else
+      :skip
+    end
+  end
+
+  # The manifest nests namespaces and names each method's kind at the
+  # leaf: %{"whoami" => "async", "admin" => %{"peers" => %{"known" => "async"}}}.
+  defp manifest_method?(manifest, [name]) when is_map(manifest),
+    do: is_binary(Map.get(manifest, name))
+
+  defp manifest_method?(manifest, [name | rest]) when is_map(manifest) do
+    case Map.get(manifest, name) do
+      %{} = nested -> manifest_method?(nested, rest)
+      _ -> false
+    end
+  end
+
+  defp manifest_method?(_manifest, _name), do: false
 
   # When the engine is live, fold cached peer hints (from other sessions)
   # into the report so recent activity elsewhere still helps understand
@@ -2933,7 +3000,15 @@ defmodule HighWire.Timeline do
     old_net = Map.get(state, :network)
     previous = connections_of(old_net)
     now = System.monotonic_time(:millisecond)
-    new_net = fetch_network(Map.get(state, :client), Map.get(state, :peer_meta, %{}))
+    state = ensure_manifest(state)
+
+    new_net =
+      fetch_network(
+        Map.get(state, :client),
+        Map.get(state, :peer_meta, %{}),
+        Map.get(state, :manifest)
+      )
+
     cache_connections(new_net)
     state = Map.put(state, :network, new_net)
     connections = connections_of(state.network)

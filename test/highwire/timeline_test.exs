@@ -4225,6 +4225,63 @@ defmodule HighWire.TimelineTest do
       refute Map.has_key?(report, "lanCandidates")
     end
 
+    test "a manifest without gossip.peers is never asked for it, and the report is whole" do
+      client =
+        NetworkClient.start(%{
+          "manifest" =>
+            {:ok,
+             %{
+               "gossip" => %{"ping" => "async"},
+               "admin" => %{
+                 "dialer" => %{"status" => "async"},
+                 "peers" => %{"connected" => "async", "known" => "async"}
+               }
+             }},
+          # An answer here would show up as a connection: the call must not
+          # go out at all.
+          "gossip.peers" => {:ok, %{"enabled" => true, "connections" => ["@wrong=.ed25519"]}},
+          "admin.dialer.status" => {:ok, %{"enabled" => true}},
+          "admin.peers.connected" => {:ok, [%{"id" => "@x=.ed25519"}]},
+          "admin.peers.known" => {:ok, [%{"address" => "net:host:2~shs:key"}]}
+        })
+
+      report = Timeline.fetch_network(client)
+
+      assert report["connections"] == ["@x=.ed25519"]
+      assert report["enabled"] == true
+      assert report["knownPeers"] == [%{"address" => "net:host:2~shs:key"}]
+      refute Map.has_key?(report, "partial")
+    end
+
+    test "a manifest that lists gossip.peers keeps using it" do
+      client =
+        NetworkClient.start(%{
+          "manifest" => {:ok, %{"gossip" => %{"peers" => "async"}}},
+          "gossip.peers" => {:ok, %{"enabled" => true, "cap" => 30, "connections" => []}},
+          "admin.peers.known" => {:ok, []}
+        })
+
+      report = Timeline.fetch_network(client)
+
+      assert report["cap"] == 30
+      refute Map.has_key?(report, "partial")
+    end
+
+    test "a method the manifest leaves out is not called" do
+      client =
+        NetworkClient.start(%{
+          "manifest" => {:ok, %{"admin" => %{"peers" => %{"connected" => "async"}}}},
+          "admin.dialer.status" => {:ok, %{"enabled" => true}},
+          "admin.peers.connected" => {:ok, [%{"id" => "@x=.ed25519"}]}
+        })
+
+      report = Timeline.fetch_network(client)
+
+      assert report["connections"] == ["@x=.ed25519"]
+      refute Map.has_key?(report, "enabled")
+      refute Map.has_key?(report, "partial")
+    end
+
     test "the fallback tolerates a half-answer: dialer only" do
       client = NetworkClient.start(%{"admin.dialer.status" => {:ok, %{"enabled" => true}}})
 
