@@ -9,6 +9,9 @@ defmodule HighWire.PeersMeta do
 
   @path "peers_meta.json"
 
+  # The stamps that record a working exchange with a peer.
+  @reached_keys ~w(last_connected_at last_activity_at dial_ok_at)
+
   def path do
     Path.join([HighWire.home_dir(), @path])
   end
@@ -58,15 +61,32 @@ defmodule HighWire.PeersMeta do
   end
 
   @doc """
+  When the cache last had a working exchange with this peer: the
+  connection or activity time of a session, or the last dial that got a
+  handshake. `0` when the cache only knows the address was announced.
+  """
+  @spec reached_at(map() | term()) :: non_neg_integer()
+  def reached_at(meta) when is_map(meta) do
+    Enum.reduce(@reached_keys, 0, fn key, at -> max(at, positive(meta[key])) end)
+  end
+
+  def reached_at(_meta), do: 0
+
+  @doc "True when the cache saw a session at this key, not only an announcement."
+  @spec reached?(map() | term()) :: boolean()
+  def reached?(meta), do: reached_at(meta) > 0
+
+  @doc """
   A network report assembled from the cache alone — the shape
   `HighWire.Timeline.network/0` hands the view, with every engine-side
   fact absent rather than guessed: no connections (a live session is
   something only the engine can attest to), no dial ledger, no cap.
 
-  Keyed peers become address-book rows. Feed-id entries describe
-  connection recency, which says nothing about an address, so they are
-  left out: the constellation's book ring wants addresses, and inventing
-  one for a feed id would draw a peer the engine never named.
+  Keyed peers become address-book rows, newest reached first, and only
+  the ones we reached: an address the cache only saw announced has no
+  place on the page, the same rule the live report applies. Feed-id
+  entries describe connection recency, which says nothing about an
+  address, so they are left out.
 
   This is what the constellation opens with when the engine is down, so
   a cache from a working session still shows the peers we last knew
@@ -85,31 +105,28 @@ defmodule HighWire.PeersMeta do
 
   def seed_report(_meta), do: seed_report(%{})
 
+  # A cache entry may key on either an address or a feed id; only an
+  # address names a peer the constellation can place.
   defp seeded_peers(meta) do
     meta
-    |> Enum.filter(fn {key, value} -> is_binary(key) and is_map(value) end)
+    |> Enum.filter(fn {key, value} ->
+      is_binary(key) and is_map(value) and String.starts_with?(key, "net:") and reached?(value)
+    end)
+    |> Enum.sort_by(fn {_key, value} -> -reached_at(value) end)
     |> Enum.map(fn {key, value} -> seeded_peer(key, value) end)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.sort_by(fn peer -> -(peer["last_seen_at"] || 0) end)
   end
 
-  # A cache entry may key on either an address or a feed id. Only an
-  # address names a peer the constellation can place, so the rest are
-  # skipped rather than shoehorned into a row.
-  defp seeded_peer(<<"net:", _::binary>> = address, value) do
+  defp seeded_peer(address, value) do
     peer = %{"address" => address}
 
     peer = if source = value["source"], do: Map.put(peer, "source", source), else: peer
     peer = if seen = value["last_seen_at"], do: Map.put(peer, "last_seen_at", seen), else: peer
 
-    if peer["source"] || peer["last_seen_at"] do
-      peer
-    else
-      nil
-    end
+    peer
   end
 
-  defp seeded_peer(_key, _value), do: nil
+  defp positive(n) when is_integer(n) and n > 0, do: n
+  defp positive(_n), do: 0
 
   defp normalize(meta) do
     Enum.reduce(meta, %{}, fn

@@ -4176,12 +4176,16 @@ defmodule HighWire.TimelineTest do
              ]
     end
 
-    test "a cache entry with fields joins the live report" do
+    test "a cached address we reached joins the live report" do
       known = [%{"address" => "net:live.example:8008~shs:alpha", "stateChange" => 100}]
 
       meta = %{
         "net:live.example:8008~shs:alpha" => %{"last_seen_at" => 999},
-        "net:cached.example:8008~shs:beta" => %{"last_seen_at" => 500, "source" => "pub"},
+        "net:cached.example:8008~shs:beta" => %{
+          "last_seen_at" => 500,
+          "source" => "pub",
+          "last_connected_at" => 400
+        },
         "net:bare.example:8008~shs:gamma" => %{}
       }
 
@@ -4196,14 +4200,37 @@ defmodule HighWire.TimelineTest do
       refute report["seeded"]
       assert report["peer_meta"] == meta
 
-      # The engine's row wins; an unknown cached address joins, newest first.
+      # The engine's row wins; a cached address we talked to joins.
       assert report["knownPeers"] == [
                %{
                  "address" => "net:cached.example:8008~shs:beta",
                  "last_seen_at" => 500,
-                 "source" => "pub"
+                 "source" => "pub",
+                 "last_connected_at" => 400
                },
                %{"address" => "net:live.example:8008~shs:alpha", "stateChange" => 100}
+             ]
+    end
+
+    test "an address the engine dropped and we never reached stays out" do
+      known = [%{"address" => "net:live.example:8008~shs:alpha"}]
+
+      meta = %{
+        "net:9ithub.com:8008~shs:gone" => %{"last_seen_at" => 500, "source" => "pub"},
+        "net:9ithub.com:8008~shs:orphan" => %{},
+        "net:live.example:8008~shs:alpha" => %{"last_seen_at" => 999}
+      }
+
+      client =
+        NetworkClient.start(%{
+          "gossip.peers" => {:ok, %{"connections" => []}},
+          "admin.peers.known" => {:ok, known}
+        })
+
+      report = Timeline.fetch_network(client, meta)
+
+      assert Enum.map(report["knownPeers"], & &1["address"]) == [
+               "net:live.example:8008~shs:alpha"
              ]
     end
 
@@ -4314,23 +4341,24 @@ defmodule HighWire.TimelineTest do
       assert report["dialTry"] == []
     end
 
-    test "the seeded report carries the cached peers, newest first" do
+    test "the seeded report carries only the peers we reached, newest first" do
       now = System.system_time(:millisecond)
 
       meta = %{
-        "net:old.example:8008~shs:@old.ed25519" => %{"last_seen_at" => now - 10_000},
-        "net:new.example:8008~shs:@new.ed25519" => %{"last_seen_at" => now},
+        "net:old.example:8008~shs:@old.ed25519" => %{"last_connected_at" => now - 10_000},
+        "net:new.example:8008~shs:@new.ed25519" => %{"last_activity_at" => now},
+        "net:seen.example:8008~shs:@seen.ed25519" => %{"last_seen_at" => now, "source" => "pub"},
         "@feed.ed25519" => %{"last_activity_at" => now}
       }
 
       report = Timeline.fetch_network(NetworkClient.start(%{}), meta)
 
-      # Feed-id entries describe connection recency, not an address, so
-      # they have no place in the book ring and are left out.
-      assert [%{"address" => "net:new.example:8008~shs:@new.ed25519"}, oldest] =
-               report["knownPeers"]
-
-      assert oldest["address"] == "net:old.example:8008~shs:@old.ed25519"
+      # The announced address and the feed-id entry are the same two the
+      # live report leaves out.
+      assert [
+               %{"address" => "net:new.example:8008~shs:@new.ed25519"},
+               %{"address" => "net:old.example:8008~shs:@old.ed25519"}
+             ] = report["knownPeers"]
     end
 
     test "gossip answers but the address book fails: knownPeers goes empty" do
@@ -4421,6 +4449,23 @@ defmodule HighWire.TimelineTest do
       # by.
       assert HighWire.PeersMeta.get(state.peer_meta, lan)["last_connected_at"]
       assert HighWire.PeersMeta.get(state.peer_meta, wan)["last_connected_at"]
+    end
+
+    test "an address the engine lists but we never reached is not remembered" do
+      listed = "net:listed.example:8008~shs:keep="
+
+      client =
+        NetworkClient.start(%{
+          "gossip.peers" => {:ok, %{"connections" => []}},
+          "admin.peers.known" => {:ok, [%{"address" => listed, "source" => "pub"}]}
+        })
+
+      {:noreply, state} = Timeline.handle_info({:network, 1}, net_poll_state(client, []))
+
+      # The engine's book is the engine's to keep. The cache gains an
+      # entry only from a session or a dial outcome, so the addresses the
+      # book lists and we never reached cannot pile up there.
+      refute Map.has_key?(state.peer_meta, listed)
     end
 
     test "a later poll with the peer gone leaves the address recency standing" do

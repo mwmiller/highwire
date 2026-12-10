@@ -1693,7 +1693,12 @@ defmodule HighWire.Timeline do
   # When the engine is live, fold cached peer hints (from other sessions)
   # into the report so recent activity elsewhere still helps understand
   # connectivity. Only address-keyed cache entries can be meaningfully
-  # placed; deduplicate by address/id, preferring engine data.
+  # placed; deduplicate by address/id, preferring engine data. The engine's
+  # book is the list of addresses it still knows; the cache adds only the
+  # ones we have actually reached, so an address the engine dropped (or
+  # that only ever announced itself) does not linger on the page. The
+  # cache-seeded report uses the same rule (PeersMeta.reached?/1), so an
+  # engine that goes down drops back to the peers the page was showing.
   #
   # The cache is a hint, so a failed merge keeps the engine's report.
   defp merge_cache_into_report(%{"knownPeers" => known} = report, peer_meta)
@@ -1742,17 +1747,13 @@ defmodule HighWire.Timeline do
   end
 
   # A cache entry joins the list only when the engine's own book does
-  # not already carry that address, and only when it has something to
-  # say (a source or a recency stamp).
+  # not already carry that address, and only when the cache saw a session
+  # there. An announcement on its own is not history the page should show.
   defp merge_cached_entry(acc, present, addr, v) do
-    p = build_cache_peer(addr, v)
-
-    # build_cache_peer/2 always sets the address, so a map of one key
-    # carries nothing the report can use.
-    if MapSet.member?(present, addr) or map_size(p) == 1 do
+    if MapSet.member?(present, addr) or not HighWire.PeersMeta.reached?(v) do
       acc
     else
-      [p | acc]
+      [build_cache_peer(addr, v) | acc]
     end
   end
 
@@ -6278,7 +6279,6 @@ defmodule HighWire.Timeline do
       state
       |> Map.get(:peer_meta, %{})
       |> update_conns_recency(new_conns, old_conns, addrs_by_id, now)
-      |> update_known_recency(new_net, now)
       |> update_dial_outcomes(new_net)
 
     if meta != Map.get(state, :peer_meta, %{}) do
@@ -6338,22 +6338,6 @@ defmodule HighWire.Timeline do
   end
 
   defp conn_addrs_index(_net), do: %{}
-
-  defp update_known_recency(meta, %{"knownPeers" => peers} = _net, now)
-       when is_list(peers) do
-    Enum.reduce(peers, meta, fn
-      %{"address" => addr} = peer, acc when is_binary(addr) ->
-        m = HighWire.PeersMeta.get(acc, addr)
-        m = Map.put(m, "last_seen_at", now)
-        m = if peer["source"], do: Map.put_new(m, "source", peer["source"]), else: m
-        Map.put(acc, addr, m)
-
-      _, acc ->
-        acc
-    end)
-  end
-
-  defp update_known_recency(meta, _net, _now), do: meta
 
   # The dial ledger is the engine's own record of how an address
   # behaved: `attempts` counts consecutive failures since its last
