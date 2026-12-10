@@ -4176,6 +4176,37 @@ defmodule HighWire.TimelineTest do
              ]
     end
 
+    test "a cache entry with fields joins the live report" do
+      known = [%{"address" => "net:live.example:8008~shs:alpha", "stateChange" => 100}]
+
+      meta = %{
+        "net:live.example:8008~shs:alpha" => %{"last_seen_at" => 999},
+        "net:cached.example:8008~shs:beta" => %{"last_seen_at" => 500, "source" => "pub"},
+        "net:bare.example:8008~shs:gamma" => %{}
+      }
+
+      client =
+        NetworkClient.start(%{
+          "gossip.peers" => {:ok, %{"connections" => []}},
+          "admin.peers.known" => {:ok, known}
+        })
+
+      report = Timeline.fetch_network(client, meta)
+
+      refute report["seeded"]
+      assert report["peer_meta"] == meta
+
+      # The engine's row wins; an unknown cached address joins, newest first.
+      assert report["knownPeers"] == [
+               %{
+                 "address" => "net:cached.example:8008~shs:beta",
+                 "last_seen_at" => 500,
+                 "source" => "pub"
+               },
+               %{"address" => "net:live.example:8008~shs:alpha", "stateChange" => 100}
+             ]
+    end
+
     test "no gossip.peers: the report assembles from the admin namespace" do
       client =
         NetworkClient.start(%{

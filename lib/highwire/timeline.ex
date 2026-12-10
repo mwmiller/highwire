@@ -1540,7 +1540,9 @@ defmodule HighWire.Timeline do
       HighWire.PeersMeta.seed_report(peer_meta)
     end
   catch
-    _, _ -> HighWire.PeersMeta.seed_report(peer_meta)
+    kind, reason ->
+      log_network_failure("fetch", kind, reason, __STACKTRACE__)
+      HighWire.PeersMeta.seed_report(peer_meta)
   end
 
   defp gossip_report(client) do
@@ -1623,6 +1625,8 @@ defmodule HighWire.Timeline do
   # into the report so recent activity elsewhere still helps understand
   # connectivity. Only address-keyed cache entries can be meaningfully
   # placed; deduplicate by address/id, preferring engine data.
+  #
+  # The cache is a hint, so a failed merge keeps the engine's report.
   defp merge_cache_into_report(%{"knownPeers" => known} = report, peer_meta)
        when is_list(known) and is_map(peer_meta) do
     known_list = Enum.filter(known, &is_map/1)
@@ -1649,6 +1653,10 @@ defmodule HighWire.Timeline do
     report
     |> Map.put("knownPeers", sort_known_peers(merged, report["connections"] || []))
     |> Map.put("peer_meta", peer_meta)
+  catch
+    kind, reason ->
+      log_network_failure("cache merge", kind, reason, __STACKTRACE__)
+      Map.put(report, "peer_meta", peer_meta)
   end
 
   defp merge_cache_into_report(%{} = report, peer_meta) do
@@ -1657,13 +1665,22 @@ defmodule HighWire.Timeline do
 
   defp merge_cache_into_report(report, _peer_meta), do: report
 
+  # A failed assembly leaves a cache-seeded report in place, which reads
+  # to the view as "the local service is not answering". Name the cause.
+  defp log_network_failure(where, kind, reason, stacktrace) do
+    Logger.warning("timeline: network #{where} failed: #{inspect({kind, reason})}")
+    Logger.debug("timeline: network #{where} stacktrace: #{inspect(stacktrace, limit: 8)}")
+  end
+
   # A cache entry joins the list only when the engine's own book does
   # not already carry that address, and only when it has something to
   # say (a source or a recency stamp).
   defp merge_cached_entry(acc, present, addr, v) do
     p = build_cache_peer(addr, v)
 
-    if MapSet.member?(present, addr) or not has_cache_fields?(p) do
+    # build_cache_peer/2 always sets the address, so a map of one key
+    # carries nothing the report can use.
+    if MapSet.member?(present, addr) or map_size(p) == 1 do
       acc
     else
       [p | acc]
@@ -6302,10 +6319,6 @@ defmodule HighWire.Timeline do
     p = if act = v["last_activity_at"], do: Map.put(p, "last_activity_at", act), else: p
     p = if conn = v["last_connected_at"], do: Map.put(p, "last_connected_at", conn), else: p
     p
-  end
-
-  defp has_cache_fields?(p) do
-    p["source"] || p["last_seen_at"] || p["last_activity_at"] || p["last_connected_at"]
   end
 
   # Connected first, then most recent state change (or cached recency),
