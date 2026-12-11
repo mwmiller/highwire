@@ -88,11 +88,9 @@ defmodule HighWire.PeersMeta do
   entries describe connection recency, which says nothing about an
   address, so they are left out.
 
-  The same reached entries ride along as `peer_meta`, the map the live
-  report carries. The constellation reads its reached ring from there,
-  so the seeded peers draw with the time the cache holds — bright and
-  near for the newest, dim and far for the oldest — instead of all at
-  once as cold entries.
+  The reached entries ride along as `peer_meta`, the map the live report
+  carries, so the constellation draws each seeded peer at the time the
+  cache holds for it.
 
   This is what the constellation opens with when the engine is down, so
   a cache from a working session still shows the peers we last knew

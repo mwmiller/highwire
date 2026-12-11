@@ -1788,10 +1788,11 @@ defmodule HighWireWeb.NetworkLive do
 
   defp hist_ok_row(addr, meta, connected, tried_keys) do
     key = if dial_cache_entry?(addr, meta), do: sky_key(addr)
+    at = HighWire.PeersMeta.reached_at(meta)
 
-    if is_binary(key) and not MapSet.member?(connected, key) and
-         not MapSet.member?(tried_keys, key) and HighWire.PeersMeta.reached?(meta) do
-      [%{"addr" => addr, "attempts" => 0, "lastTry" => HighWire.PeersMeta.reached_at(meta)}]
+    if is_binary(key) and at > 0 and not MapSet.member?(connected, key) and
+         not MapSet.member?(tried_keys, key) do
+      [%{"addr" => addr, "attempts" => 0, "lastTry" => at}]
     else
       []
     end
