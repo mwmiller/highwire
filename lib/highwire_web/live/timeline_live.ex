@@ -2867,16 +2867,16 @@ defmodule HighWireWeb.TimelineLive do
     %{prefix: "in a thread · last activity ", ts: activity}
   end
 
-  defp meta_line(%{kind: :thread, replies: replies, recent: recent, activity: activity}, ctx)
+  # The newest reply, and the time that reply carries. The row's own
+  # activity can be later than that reply — an edit of the root moves the
+  # row up without anyone replying — so it is not the time to pair with a
+  # name. Two names would read as if both replied at the same moment.
+  defp meta_line(%{kind: :thread, replies: replies, recent: [reply | _]}, ctx)
        when replies > 0 do
-    names =
-      recent
-      |> Enum.map(&author_of/1)
-      |> Enum.uniq()
-      |> Enum.take(2)
-      |> Enum.map_join(", ", &Ident.display_name(&1, ctx))
-
-    %{prefix: "#{names} replied · ", ts: activity}
+    %{
+      prefix: "#{Ident.display_name(author_of(reply), ctx)} replied · ",
+      ts: Timeline.bump_ts(reply)
+    }
   end
 
   defp meta_line(_row, _ctx), do: nil
