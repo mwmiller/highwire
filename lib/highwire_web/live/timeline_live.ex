@@ -2165,6 +2165,7 @@ defmodule HighWireWeb.TimelineLive do
       |> assign(:edit_note, edit_note(assigns.row, assigns.ctx))
       |> assign(:body_line, body_line(assigns.row.msg, assigns.ctx))
       |> assign(:expanded?, MapSet.member?(assigns.ctx.expanded, assigns.row.msg["key"]))
+      |> assign(:meta, meta_line(assigns.row, assigns.ctx))
 
     ~H"""
     <article
@@ -2189,7 +2190,7 @@ defmodule HighWireWeb.TimelineLive do
         />
       </div>
       <div class="min-w-0 flex-1">
-        <div class="flex items-baseline gap-2">
+        <div class="flex flex-wrap items-baseline gap-x-2">
           <span class="text-sm font-semibold text-paper">
             <.link :if={@author_href} navigate={@author_href} class="hover:underline">
               {Ident.display_name(@author, @ctx)}
@@ -2198,7 +2199,15 @@ defmodule HighWireWeb.TimelineLive do
           </span>
           <Relationship.badge standing={standing(@ctx, @author)} />
           <span class="text-xs text-faint"><.age ts={ts(@row.msg)} /></span>
-          <span :if={@row.activity > ts(@row.msg)} class="text-xs text-faint">
+          <%!-- One line: the row's own age, then the newest reply at its
+          time, and activity only when it is newer than both. --%>
+          <span :if={@meta} class="text-xs text-dim">
+            {@meta.prefix}<.age ts={@meta.ts} />
+          </span>
+          <span
+            :if={@row.activity > ts(@row.msg) and (@meta == nil or @row.activity > @meta.ts)}
+            class="text-xs text-faint"
+          >
             · active <.age ts={@row.activity} />
           </span>
           <span :if={@edit_note} class="text-xs text-faint" title={@edit_note}>
@@ -2211,10 +2220,6 @@ defmodule HighWireWeb.TimelineLive do
             private
           </span>
         </div>
-
-        <p :if={meta = meta_line(@row, @ctx)} class="mt-0.5 text-xs text-dim">
-          {meta.prefix}<.age ts={meta.ts} />
-        </p>
 
         <div
           :if={@body_html != ""}
@@ -2863,18 +2868,16 @@ defmodule HighWireWeb.TimelineLive do
     end
   end
 
-  defp meta_line(%{kind: :thread, rooted?: false, activity: activity}, _ctx) do
-    %{prefix: "in a thread · last activity ", ts: activity}
-  end
-
-  # The newest reply, and the time that reply carries. The row's own
-  # activity can be later than that reply — an edit of the root moves the
-  # row up without anyone replying — so it is not the time to pair with a
-  # name. Two names would read as if both replied at the same moment.
+  # The newest reply, named on the row's own line at the time that reply
+  # carries. Two names beside one time would read as if both replied then.
+  # The row's activity can be later — an edit of the root moves the row up
+  # without anyone replying — so it stands on its own and shows only when
+  # it is newer than this reply.
   defp meta_line(%{kind: :thread, replies: replies, recent: [reply | _]}, ctx)
        when replies > 0 do
     %{
-      prefix: "#{Ident.display_name(author_of(reply), ctx)} replied · ",
+      # A no-break space keeps the dot with the name when the line wraps.
+      prefix: "·\u00A0#{Ident.display_name(author_of(reply), ctx)} replied ",
       ts: Timeline.bump_ts(reply)
     }
   end
