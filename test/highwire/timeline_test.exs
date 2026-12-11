@@ -4359,6 +4359,13 @@ defmodule HighWire.TimelineTest do
                %{"address" => "net:new.example:8008~shs:@new.ed25519"},
                %{"address" => "net:old.example:8008~shs:@old.ed25519"}
              ] = report["knownPeers"]
+
+      # The reach times ride along under the same map the live report
+      # uses, so the constellation reads them off the seeded report too.
+      assert report["peer_meta"] == %{
+               "net:new.example:8008~shs:@new.ed25519" => %{"last_activity_at" => now},
+               "net:old.example:8008~shs:@old.ed25519" => %{"last_connected_at" => now - 10_000}
+             }
     end
 
     test "gossip answers but the address book fails: knownPeers goes empty" do

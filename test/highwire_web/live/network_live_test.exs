@@ -1051,6 +1051,29 @@ defmodule HighWireWeb.NetworkLiveTest do
     end
   end
 
+  describe "a seeded report from the cache" do
+    test "the reach time the cache holds draws each seeded peer at its own recency" do
+      now = System.system_time(:millisecond)
+      newest = "net:new.example:8008~shs:@new.ed25519"
+      older = "net:old.example:8008~shs:@old.ed25519"
+
+      meta = %{
+        newest => %{"last_activity_at" => now},
+        older => %{"last_connected_at" => now - :timer.hours(12)}
+      }
+
+      html = render_with_report(HighWire.PeersMeta.seed_report(meta), %{peer_meta: meta})
+
+      assert html =~ "reached · 2"
+      assert html =~ ~s(key="ok-#{newest}")
+      assert html =~ ~s(key="ok-#{older}")
+      # Fresh reach is full ink, half a day back is not: the clock in the
+      # cache is what the ring reads, so the two do not draw alike.
+      assert html =~ ~s(opacity="1.0")
+      assert html =~ ~s(opacity="0.68")
+    end
+  end
+
   describe "suppression control" do
     test "offers a preview and applies it with a confirm step" do
       html =

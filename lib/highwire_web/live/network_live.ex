@@ -1790,8 +1790,8 @@ defmodule HighWireWeb.NetworkLive do
     key = if dial_cache_entry?(addr, meta), do: sky_key(addr)
 
     if is_binary(key) and not MapSet.member?(connected, key) and
-         not MapSet.member?(tried_keys, key) and reached_at(meta) > 0 do
-      [%{"addr" => addr, "attempts" => 0, "lastTry" => reached_at(meta)}]
+         not MapSet.member?(tried_keys, key) and HighWire.PeersMeta.reached?(meta) do
+      [%{"addr" => addr, "attempts" => 0, "lastTry" => HighWire.PeersMeta.reached_at(meta)}]
     else
       []
     end
@@ -1801,12 +1801,6 @@ defmodule HighWireWeb.NetworkLive do
   # the times we are reading here.
   defp dial_cache_entry?(addr, meta),
     do: is_binary(addr) and String.starts_with?(addr, "net:") and is_map(meta)
-
-  # When the cache last had a working exchange with this peer — the
-  # handshake time, or the last activity of a session we did hold.
-  defp reached_at(meta) do
-    max(meta["dial_ok_at"] || 0, meta["last_connected_at"] || meta["last_activity_at"] || 0)
-  end
 
   defp sky_retry_rows(report),
     do: Enum.filter(sky_dial_rows(report), &(is_integer(&1["attempts"]) and &1["attempts"] > 0))
@@ -1837,7 +1831,7 @@ defmodule HighWireWeb.NetworkLive do
   defp history_reached?(peer, peer_meta) do
     case peer["address"] do
       addr when is_binary(addr) ->
-        reached_at(HighWire.PeersMeta.get(peer_meta, addr)) > 0
+        HighWire.PeersMeta.reached?(HighWire.PeersMeta.get(peer_meta, addr))
 
       _ ->
         false

@@ -1700,7 +1700,10 @@ defmodule HighWire.Timeline do
   # cache-seeded report uses the same rule (PeersMeta.reached?/1), so an
   # engine that goes down drops back to the peers the page was showing.
   #
-  # The cache is a hint, so a failed merge keeps the engine's report.
+  # The cache is a hint, so a failed merge keeps the engine's report. A
+  # report that comes with a `peer_meta` of its own keeps it: the
+  # cache-seeded report names only the peers we reached, and the view
+  # draws from that map.
   defp merge_cache_into_report(%{"knownPeers" => known} = report, peer_meta)
        when is_list(known) and is_map(peer_meta) do
     known_list = Enum.filter(known, &is_map/1)
@@ -1726,15 +1729,15 @@ defmodule HighWire.Timeline do
 
     report
     |> Map.put("knownPeers", sort_known_peers(merged, report["connections"] || []))
-    |> Map.put("peer_meta", peer_meta)
+    |> Map.put_new("peer_meta", peer_meta)
   catch
     kind, reason ->
       log_network_failure("cache merge", kind, reason, __STACKTRACE__)
-      Map.put(report, "peer_meta", peer_meta)
+      Map.put_new(report, "peer_meta", peer_meta)
   end
 
   defp merge_cache_into_report(%{} = report, peer_meta) do
-    Map.put(report, "peer_meta", peer_meta)
+    Map.put_new(report, "peer_meta", peer_meta)
   end
 
   defp merge_cache_into_report(report, _peer_meta), do: report

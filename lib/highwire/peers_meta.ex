@@ -88,6 +88,12 @@ defmodule HighWire.PeersMeta do
   entries describe connection recency, which says nothing about an
   address, so they are left out.
 
+  The same reached entries ride along as `peer_meta`, the map the live
+  report carries. The constellation reads its reached ring from there,
+  so the seeded peers draw with the time the cache holds — bright and
+  near for the newest, dim and far for the oldest — instead of all at
+  once as cold entries.
+
   This is what the constellation opens with when the engine is down, so
   a cache from a working session still shows the peers we last knew
   instead of an empty sky. The engine's report supersedes it on the next
@@ -95,10 +101,13 @@ defmodule HighWire.PeersMeta do
   """
   @spec seed_report(map() | term()) :: map()
   def seed_report(%{} = meta) do
+    reached = reached_entries(meta)
+
     %{
       "connections" => [],
-      "knownPeers" => seeded_peers(meta),
+      "knownPeers" => Enum.map(reached, fn {address, value} -> seeded_peer(address, value) end),
       "dialTry" => [],
+      "peer_meta" => Map.new(reached),
       "seeded" => true
     }
   end
@@ -106,23 +115,19 @@ defmodule HighWire.PeersMeta do
   def seed_report(_meta), do: seed_report(%{})
 
   # A cache entry may key on either an address or a feed id; only an
-  # address names a peer the constellation can place.
-  defp seeded_peers(meta) do
+  # address names a peer the constellation can place, and only one we
+  # reached earns a place. Newest reached first.
+  defp reached_entries(meta) do
     meta
     |> Enum.filter(fn {key, value} ->
       is_binary(key) and is_map(value) and String.starts_with?(key, "net:") and reached?(value)
     end)
     |> Enum.sort_by(fn {_key, value} -> -reached_at(value) end)
-    |> Enum.map(fn {key, value} -> seeded_peer(key, value) end)
   end
 
   defp seeded_peer(address, value) do
     peer = %{"address" => address}
-
-    peer = if source = value["source"], do: Map.put(peer, "source", source), else: peer
-    peer = if seen = value["last_seen_at"], do: Map.put(peer, "last_seen_at", seen), else: peer
-
-    peer
+    if source = value["source"], do: Map.put(peer, "source", source), else: peer
   end
 
   defp positive(n) when is_integer(n) and n > 0, do: n
