@@ -207,6 +207,11 @@ defmodule HighWire.Timeline do
   @latest_retry_ms 1_000
   @latest_retry_max_ms 30_000
 
+  # A dropped connection fails every stream on it at once, and a reload
+  # window opens one createHistoryStream per followed feed — hundreds. The
+  # drop is logged once per this window; each stream still clears its ref.
+  @drop_log_ms 5_000
+
   # How often the last complete payload is written for the next session.
   # A busy reload rebuilds the payload more often than a restart can use
   # it, and the write is the whole feed; the rows on disk are the ones a
@@ -2724,7 +2729,7 @@ defmodule HighWire.Timeline do
   end
 
   def handle_info({Client, ref, {:error, reason}}, %{blob_ls_ref: ref} = state) do
-    Logger.debug("timeline: blobs.ls stream failed: #{inspect(reason)}")
+    state = log_stream_error(state, :window_drop_at, "blobs.ls", reason)
     {:noreply, %{state | blob_ls_ref: nil}}
   end
 
@@ -2747,7 +2752,7 @@ defmodule HighWire.Timeline do
   end
 
   def handle_info({Client, ref, {:error, reason}}, %{contact_ref: ref} = state) do
-    Logger.debug("timeline: contact drain failed: #{inspect(reason)}")
+    state = log_stream_error(state, :drain_drop_at, "contact", reason)
     # A filtered pass the engine would not answer must not leave the
     # drain stuck on its cursor: the next pass walks the store, and the
     # folded keys make the messages it has already seen free.
@@ -2811,7 +2816,7 @@ defmodule HighWire.Timeline do
   end
 
   def handle_info({Client, ref, {:error, reason}}, %{about_ref: ref} = state) do
-    Logger.debug("timeline: about stream failed: #{inspect(reason)}")
+    state = log_stream_error(state, :drain_drop_at, "about", reason)
     # A filtered pass the engine will not answer must not leave the drain
     # resuming from a point it can never ask past: the next pass walks the
     # store, and the ids already on disk make what it sees again cheap.
@@ -2848,7 +2853,7 @@ defmodule HighWire.Timeline do
   end
 
   def handle_info({Client, ref, {:error, reason}}, %{tombstone_ref: ref} = state) do
-    Logger.debug("timeline: tombstone stream failed: #{inspect(reason)}")
+    state = log_stream_error(state, :drain_drop_at, "tombstone", reason)
     {:noreply, %{state | tombstone_ref: nil, tombstone_snapshot?: true}}
   end
 
@@ -2873,7 +2878,7 @@ defmodule HighWire.Timeline do
   end
 
   def handle_info({Client, ref, {:error, reason}}, %{edit_ref: ref} = state) do
-    Logger.debug("timeline: edit stream failed: #{inspect(reason)}")
+    state = log_stream_error(state, :drain_drop_at, "edit", reason)
     {:noreply, %{state | edit_ref: nil, edit_snapshot?: true}}
   end
 
@@ -2915,7 +2920,7 @@ defmodule HighWire.Timeline do
   end
 
   def handle_info({Client, ref, {:error, reason}}, %{latest_ref: ref} = state) do
-    Logger.debug("timeline: latest tail failed: #{inspect(reason)}")
+    state = log_stream_error(state, :window_drop_at, "latest", reason)
     {:noreply, drop_latest(state)}
   end
 
@@ -3130,7 +3135,7 @@ defmodule HighWire.Timeline do
   def handle_info({Client, ref, {:error, reason}}, state) do
     case game_kind(state, ref) do
       nil ->
-        Logger.debug("timeline: feed stream error: #{inspect(reason)}")
+        state = log_stream_error(state, :window_drop_at, "feed", reason)
         feed_done(forget_abandoned(state, ref), ref, :error)
 
       :chess ->
@@ -3967,6 +3972,29 @@ defmodule HighWire.Timeline do
 
   defp forget_abandoned(state, ref) do
     Map.put(state, :abandoned, MapSet.delete(abandoned(state), ref))
+  end
+
+  # One line per dropped connection, not one per stream that rode it: the
+  # window opens a stream per followed feed, so one socket close otherwise
+  # writes hundreds of lines that say the same thing. The window and the
+  # drain tails use separate connections, so each keeps its own stamp in
+  # `key`, and a reason that is not a connection drop keeps its own line.
+  defp log_stream_error(state, key, where, reason) when reason in [:closed, :peer_closed] do
+    now = System.monotonic_time(:millisecond)
+
+    case Map.get(state, key) do
+      at when is_integer(at) and now - at < @drop_log_ms ->
+        state
+
+      _ ->
+        Logger.debug("timeline: #{where} connection closed; its streams ended")
+        Map.put(state, key, now)
+    end
+  end
+
+  defp log_stream_error(state, _key, where, reason) do
+    Logger.debug("timeline: #{where} stream failed: #{inspect(reason)}")
+    state
   end
 
   defp feed_done(state, ref, _result) do
