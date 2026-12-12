@@ -1176,25 +1176,18 @@ defmodule HighWire.TimelineTest do
       st =
         drain_state(
           status: :ok,
-          pending: %{1 => "@a.ed25519", 2 => "@b.ed25519", 3 => "@c.ed25519", 4 => "@d.ed25519"}
+          pending: %{1 => "@a.ed25519", 2 => "@b.ed25519", 3 => "@c.ed25519"}
         )
 
-      prev = Logger.level()
-      Logger.configure(level: :debug)
-
       log =
-        try do
-          ExUnit.CaptureLog.capture_log(fn ->
-            {:noreply, st} = Timeline.handle_info({Client, 1, {:error, :closed}}, st)
-            {:noreply, st} = Timeline.handle_info({Client, 2, {:error, :closed}}, st)
-            {:noreply, _st} = Timeline.handle_info({Client, 3, {:error, :closed}}, st)
-          end)
-        after
-          Logger.configure(level: prev)
-        end
+        capture_debug(fn ->
+          {:noreply, st} = Timeline.handle_info({Client, 1, {:error, :closed}}, st)
+          {:noreply, st} = Timeline.handle_info({Client, 2, {:error, :closed}}, st)
+          {:noreply, _st} = Timeline.handle_info({Client, 3, {:error, :closed}}, st)
+        end)
 
-      assert log =~ "feed connection closed"
-      assert length(String.split(log, "connection closed")) == 2
+      # Three streams on one socket close: one line, not three.
+      assert length(Regex.scan(~r/timeline: feed connection closed/, log)) == 1
     end
 
     test "a drain landing after the feed payload rebuilds with follow rows, window intact" do

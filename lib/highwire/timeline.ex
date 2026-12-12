@@ -3981,14 +3981,13 @@ defmodule HighWire.Timeline do
   # `key`, and a reason that is not a connection drop keeps its own line.
   defp log_stream_error(state, key, where, reason) when reason in [:closed, :peer_closed] do
     now = System.monotonic_time(:millisecond)
+    at = Map.get(state, key)
 
-    case Map.get(state, key) do
-      at when is_integer(at) and now - at < @drop_log_ms ->
-        state
-
-      _ ->
-        Logger.debug("timeline: #{where} connection closed; its streams ended")
-        Map.put(state, key, now)
+    if is_integer(at) and now - at < @drop_log_ms do
+      state
+    else
+      Logger.debug("timeline: #{where} connection closed; its streams ended")
+      Map.put(state, key, now)
     end
   end
 
