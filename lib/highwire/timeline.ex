@@ -260,14 +260,14 @@ defmodule HighWire.Timeline do
   @profile_page 7
   @roots_page 30
 
-  # How long a profile page waits for rows the shared connection is still
-  # carrying. The heartbeat's reload opens hundreds of streams on that one
-  # connection, and this page's own rows queue behind them: on a busy
-  # connection they have been measured landing up to eight seconds after
-  # the ask, where the drain's two-second quiet window gave up on them and
-  # dropped every one as a stray. The wait stays under the fifteen seconds
-  # the caller holds the call for, so the answer always beats the caller's
-  # own give-up.
+  # How long a page waits for rows the shared connection is still
+  # carrying — a profile's, or a feed tab's. The heartbeat's reload opens
+  # hundreds of streams on that one connection, and this page's own rows
+  # queue behind them: on a busy connection they have been measured
+  # landing up to eight seconds after the ask, past the two-second quiet
+  # window the page read used to give up on. The wait stays under the
+  # fifteen seconds the caller holds the call for, so the answer always
+  # beats the caller's own give-up.
   @page_wait_ms 10_000
 
   def topic, do: @topic
@@ -1060,9 +1060,9 @@ defmodule HighWire.Timeline do
       follows: [],
       blocked: [],
       pending: %{},
-      # Profile pages asked for and not yet answered: the call that asked
-      # returned without a reply, and these records hold where the reply
-      # goes until the rows land (see handle_call/3 for profile_feed).
+      # Pages asked for and not yet answered — a profile's, a feed tab's:
+      # the call that asked returned without a reply, and these records
+      # hold where the reply goes until the rows land (see hold_page/5).
       pages: %{},
       # Refs of pages that timed out before they filled. Their stream is
       # still open — there is no cancel — so the engine keeps sending the
@@ -1173,16 +1173,28 @@ defmodule HighWire.Timeline do
     case fetch_profile(client, id, resume) do
       {:pending, ref} ->
         Logger.debug("timeline: profile roots page waiting for its rows ref=#{inspect(ref)}")
-        {:noreply, hold_page(state, ref, from, client)}
+        {:noreply, hold_page(state, ref, from, client, profile_page_spec())}
 
       reply ->
         {:reply, reply, state}
     end
   end
 
-  def handle_call({:feed, view, resume}, _from, state) do
-    {page, state} = fetch_view(state, view, resume)
-    {:reply, page, state}
+  # A feed tab's page rides the same held-page path as a profile page,
+  # for the same reason: its rows are ordered frames behind every stream
+  # the heartbeat's reload opens, and waiting for them inline is what the
+  # two-second drain window kept giving up on.
+  def handle_call({:feed, view, resume}, from, state) do
+    {client, state} = pages_endpoint(state)
+
+    case fetch_view(state, client, view, resume) do
+      {:pending, ref, spec} ->
+        Logger.debug("timeline: #{spec.what} page waiting for its rows ref=#{inspect(ref)}")
+        {:noreply, hold_page(state, ref, from, client, spec)}
+
+      reply ->
+        {:reply, reply, state}
+    end
   end
 
   def handle_call(:post_context, _from, state) do
@@ -1797,14 +1809,15 @@ defmodule HighWire.Timeline do
   # full length of its own call. The connection is remembered with it: a
   # page's rows ride the connection that opened them, so only that
   # connection going away can call the page lost.
-  defp hold_page(state, ref, from, client) do
-    page = %{
-      from: from,
-      client: client,
-      acc: [],
-      at: System.monotonic_time(:millisecond),
-      timer: Process.send_after(self(), {:page_timeout, ref}, @page_wait_ms)
-    }
+  defp hold_page(state, ref, from, client, spec) do
+    page =
+      Map.merge(spec, %{
+        from: from,
+        client: client,
+        acc: [],
+        at: System.monotonic_time(:millisecond),
+        timer: Process.send_after(self(), {:page_timeout, ref}, @page_wait_ms)
+      })
 
     Map.put(state, :pages, Map.put(Map.get(state, :pages, %{}), ref, page))
   end
@@ -1819,7 +1832,7 @@ defmodule HighWire.Timeline do
 
         if is_map(reply) do
           Logger.debug(
-            "timeline: profile roots rows landed #{System.monotonic_time(:millisecond) - page.at}ms after the ask"
+            "timeline: #{page.what} rows landed #{System.monotonic_time(:millisecond) - page.at}ms after the ask"
           )
         end
 
@@ -1848,7 +1861,11 @@ defmodule HighWire.Timeline do
   # the stream ended is decided before the frames get here — the rows
   # alone cannot tell a quiet end from a cut one, and reporting the second
   # as the first is what makes a failed load read as the end of the feed.
-  defp profile_page_frames(frames) do
+  defp profile_page_spec do
+    %{what: "profile roots", limit: @profile_page, build: &profile_page_frames/2, model: nil}
+  end
+
+  defp profile_page_frames(frames, _model) do
     {markers, rows} = Enum.split_with(frames, &(&1["marker"] == true))
     rows = Enum.take(rows, @profile_page)
     cursor = private_cursor(markers)
@@ -1877,110 +1894,93 @@ defmodule HighWire.Timeline do
   # the engine (publicFeed, participatingFeed, mentionsFeed, profile,
   # privateFeed) paged by the same resume marker, so the UI never runs
   # out of feed; `profile` targets this account's own roots.
-  defp fetch_view(state, :public, resume),
-    do: fetch_roots(state, "publicFeed", %{}, resume, false)
+  defp fetch_view(state, client, :public, resume),
+    do: fetch_roots(state, client, "publicFeed", %{}, resume, false)
 
-  defp fetch_view(state, :participating, resume),
-    do: fetch_roots(state, "participatingFeed", %{}, resume, false)
+  defp fetch_view(state, client, :participating, resume),
+    do: fetch_roots(state, client, "participatingFeed", %{}, resume, false)
 
-  defp fetch_view(state, :mentions, resume),
-    do: fetch_roots(state, "mentionsFeed", %{}, resume, false)
+  defp fetch_view(state, client, :mentions, resume),
+    do: fetch_roots(state, client, "mentionsFeed", %{}, resume, false)
 
-  defp fetch_view(state, :private, resume),
-    do: fetch_roots(state, "privateFeed", %{}, resume, true)
+  defp fetch_view(state, client, :private, resume),
+    do: fetch_roots(state, client, "privateFeed", %{}, resume, true)
 
-  defp fetch_view(%{self_id: id} = state, :profile, resume) when is_binary(id),
-    do: fetch_roots(state, "profile", %{"id" => id}, resume, false)
+  defp fetch_view(%{self_id: id} = state, client, :profile, resume) when is_binary(id),
+    do: fetch_roots(state, client, "profile", %{"id" => id}, resume, false)
 
-  defp fetch_view(state, :profile, _resume), do: {empty_page(), state}
+  defp fetch_view(_state, _client, :profile, _resume), do: empty_page()
 
-  # One patchwork.<Feed>.roots page, drained here like fetch_history.
-  # The trailing {marker, resume} frame (only sent on a full page)
-  # carries the integer cursor for the next one. Rows are shaped like
-  # feed rows; private items arrive freshly decrypted from the view.
+  # One patchwork.<Feed>.roots page: the stream is opened here and the
+  # caller's answer is held until its rows land (see @page_wait_ms). The
+  # trailing {marker, resume} frame (only sent on a full page) carries
+  # the integer cursor for the next one. Rows are shaped like feed rows;
+  # private items arrive freshly decrypted from the view.
   #
   # Every way this can fail returns an error, never an empty page: an
   # empty last page is a statement about history, and dressing a dead
   # client or a refused stream in one is what reads a failed load as the
   # end of the feed. The log keeps the reason the caller has no room for.
-  defp fetch_roots(state, feed, extra, resume, private?) do
+  defp fetch_roots(state, client, feed, extra, resume, private?) do
     props = Map.merge(%{"limit" => @roots_page, "reverse" => true}, extra)
     props = if is_integer(resume), do: Map.put(props, "resume", resume), else: props
-    self_id = state.self_id
+    what = "#{feed} roots"
 
-    if is_pid(state.client) and Process.alive?(state.client) do
-      case Client.stream(state.client, ["patchwork", feed, "roots"], [props], self()) do
-        {:ok, ref} ->
-          mentioned? = feed == "mentionsFeed"
-          settle_page("#{feed} roots", roots_page(ref, state, self_id, private?, mentioned?))
+    try do
+      if is_pid(client) and Process.alive?(client) do
+        case Client.stream(client, ["patchwork", feed, "roots"], [props], self()) do
+          {:ok, ref} ->
+            model = %{
+              self_id: state.self_id,
+              private?: private?,
+              mentioned?: feed == "mentionsFeed",
+              like_counts: page_like_counts(state),
+              counts: window_reply_counts(state)
+            }
 
-        other ->
-          {page_error("#{feed} roots", {:stream, other}), state}
+            {:pending, ref,
+             %{what: what, limit: @roots_page, build: &roots_page_frames/2, model: model}}
+
+          other ->
+            page_error(what, {:stream, other})
+        end
+      else
+        {:error, :offline}
       end
-    else
-      {{:error, :offline}, state}
-    end
-  catch
-    kind, reason -> {page_raised("#{feed} roots", kind, reason), state}
-  end
-
-  defp roots_page(ref, state, self_id, private?, mentioned?) do
-    # How the stream ended travels with the frames: `:done` is the
-    # engine saying the history is spent, while a timeout or an error
-    # frame says only that this attempt failed — the rows alone cannot
-    # tell the two apart, and reporting the second as the first is what
-    # makes a failed load read as the end of the feed.
-    #
-    # A full page leaves the stream open with more frames queued behind
-    # it: the engine honors the limit it was asked for, but this drain
-    # stops the moment the page fills. A give-up is the same story from
-    # the other end — the rows are on their way and the caller has been
-    # refused. Either way the ref is remembered for that surplus, the
-    # way a profile page remembers its own, so the frames land silently
-    # rather than one "stray item dropped" apiece. The set travels back
-    # with the page: this state is a copy, and only the caller's is the
-    # GenServer's.
-    case drain_stream(ref, @roots_page) do
-      {status, frames} when status in [:ok, :done] ->
-        state = if status == :ok, do: remember_abandoned(state, ref), else: state
-        {markers, items} = Enum.split_with(frames, &(&1["marker"] == true))
-        items = Enum.take(items, @roots_page)
-        cursor = private_cursor(markers)
-
-        like_counts =
-          case state.messages do
-            %{like_counts: counts} when is_map(counts) -> counts
-            _ -> %{}
-          end
-
-        counts = window_reply_counts(state)
-
-        rows =
-          Enum.map(items, fn item ->
-            row = root_row(item, self_id, private?, Map.get(counts, item["key"]), mentioned?)
-            Map.put(row, :likes, Map.get(like_counts, item["key"], row.likes))
-          end)
-
-        {%{rows: rows, resume: cursor, more: is_integer(cursor)}, state}
-
-      {:error, reason} ->
-        # A quiet stream owes the caller a refusal it can ask again
-        # against, and owes the frames still queued behind it a silent
-        # landing. An error frame ends the stream itself, so there is
-        # no surplus to remember there.
-        state = if reason == :timeout, do: remember_abandoned(state, ref), else: state
-        {{:error, reason}, state}
+    catch
+      kind, reason -> page_raised(what, kind, reason)
     end
   end
 
-  # The page came back or it did not: either way the log is owed the
-  # reason and the caller the state. `{:error, …}` stays `{:error, …}`
-  # through the reply — the public wrappers pass it on untouched.
-  # A page arrives as `{page, state}`: the state carries the ref of a
-  # stream left open for surplus frames, and only the caller's copy is
-  # the GenServer's.
-  defp settle_page(what, {{:error, reason}, state}), do: {page_error(what, reason), state}
-  defp settle_page(_what, {page, state}), do: {page, state}
+  # The page the frames make: `:done` was the engine spending the
+  # history, a full page is a marker for the next one. The rows come off
+  # the ask's own counts, so a page is drawn the way the window stood
+  # when it was asked for, not however the window moved while it rode
+  # the connection.
+  defp roots_page_frames(frames, model) do
+    {markers, items} = Enum.split_with(frames, &(&1["marker"] == true))
+    items = Enum.take(items, @roots_page)
+    cursor = private_cursor(markers)
+
+    rows =
+      Enum.map(items, fn item ->
+        row =
+          root_row(
+            item,
+            model.self_id,
+            model.private?,
+            Map.get(model.counts, item["key"]),
+            model.mentioned?
+          )
+
+        Map.put(row, :likes, Map.get(model.like_counts, item["key"], row.likes))
+      end)
+
+    %{rows: rows, resume: cursor, more: is_integer(cursor)}
+  end
+
+  defp page_like_counts(%{messages: %{like_counts: counts}}) when is_map(counts), do: counts
+  defp page_like_counts(_state), do: %{}
 
   defp page_error(what, {:stream, reason}) do
     Logger.warning("timeline: #{what} stream failed: #{inspect(reason)}")
@@ -1990,11 +1990,6 @@ defmodule HighWire.Timeline do
   defp page_error(what, :timeout) do
     Logger.warning("timeline: #{what} page timed out")
     {:error, :timeout}
-  end
-
-  defp page_error(what, reason) do
-    Logger.warning("timeline: #{what} page failed: #{inspect(reason)}")
-    {:error, :failed}
   end
 
   defp page_raised(what, kind, reason) do
@@ -2009,44 +2004,10 @@ defmodule HighWire.Timeline do
     end
   end
 
-  # Drain a paged stream up to `page` rows, plus the marker frame the
-  # engine sends with a full page. The engine honors the limit it was
-  # asked for, so this is a belt on top of the request: an engine that
-  # ignores it, or a stream that keeps flowing, cannot hold the Timeline —
-  # the call runs inline on the GenServer, so an unbounded drain blocks
-  # every mount behind it. The short timeout is the same guard for a
-  # stream that goes quiet mid-page.
-  #
-  # How the stream ended is part of the answer: `:ok` means the page
-  # filled and its cursor is in hand, `:done` means the engine spent the
-  # history (the true, markerless end), and `{:error, …}` means only that
-  # this attempt failed — the rows on their own cannot tell a quiet end
-  # from a cut one.
-  defp drain_stream(ref, page, acc \\ []) do
-    receive do
-      {Client, ^ref, {:item, msg}} ->
-        acc = [msg | acc]
-
-        if page_full?(acc, page) do
-          {:ok, Enum.reverse(acc)}
-        else
-          drain_stream(ref, page, acc)
-        end
-
-      {Client, ^ref, :done} ->
-        {:done, Enum.reverse(acc)}
-
-      {Client, ^ref, {:error, reason}} ->
-        {:error, {:stream, reason}}
-    after
-      2_000 -> {:error, :timeout}
-    end
-  end
-
   # The page's rows are in, and either its marker has landed or one row
   # past the page has — the marker follows the last row, so that extra
-  # read is what puts the cursor in hand. Once one of those holds the
-  # drain stops, however much more the stream is offering.
+  # row is what puts the cursor in hand. Once one of those holds the page
+  # is full, however much more the stream is offering.
   defp page_full?(acc, page) do
     rows = Enum.count(acc, &(&1["marker"] != true))
 
@@ -3093,17 +3054,18 @@ defmodule HighWire.Timeline do
 
   def handle_info({:reload, _stale}, state), do: {:noreply, state}
 
-  # A profile page a caller is still waiting on. Its rows are read here
-  # rather than inside the call that asked for them, because that call has
-  # already returned: they land whenever the shared connection gets to
-  # them, and the answer goes out with the page — filled, ended, refused,
-  # or timed out, never as an empty page dressed in a failure's place.
+  # A page a caller is still waiting on — a profile's or a feed tab's.
+  # Its rows are read here rather than inside the call that asked for
+  # them, because that call has already returned: they land whenever the
+  # shared connection gets to them, and the answer goes out with the page
+  # — filled, ended, refused, or timed out, never as an empty page
+  # dressed in a failure's place.
   def handle_info({Client, ref, {:item, msg}}, %{pages: pages} = state)
       when is_map_key(pages, ref) do
     page = Map.fetch!(pages, ref)
     acc = [msg | page.acc]
 
-    if page_full?(acc, @profile_page) do
+    if page_full?(acc, page.limit) do
       # The page is answered the moment it fills, but its stream is still
       # open: the engine offers more rows than the page asked for, and the
       # surplus keeps landing after the ref is forgotten. The ref is
@@ -3111,7 +3073,7 @@ defmodule HighWire.Timeline do
       # rows arrive to nothing and must not log one "stray" apiece. The
       # entry goes when the stream's own :done/:error lands.
       state = remember_abandoned(state, ref)
-      {:noreply, answer_page(state, ref, profile_page_frames(Enum.reverse(acc)))}
+      {:noreply, answer_page(state, ref, page.build.(Enum.reverse(acc), page.model))}
     else
       {:noreply, put_in(state.pages[ref], %{page | acc: acc})}
     end
@@ -3120,12 +3082,13 @@ defmodule HighWire.Timeline do
   def handle_info({Client, ref, :done}, %{pages: pages} = state)
       when is_map_key(pages, ref) do
     page = Map.fetch!(pages, ref)
-    {:noreply, answer_page(state, ref, profile_page_frames(Enum.reverse(page.acc)))}
+    {:noreply, answer_page(state, ref, page.build.(Enum.reverse(page.acc), page.model))}
   end
 
   def handle_info({Client, ref, {:error, reason}}, %{pages: pages} = state)
       when is_map_key(pages, ref) do
-    {:noreply, answer_page(state, ref, page_error("profile roots", {:stream, reason}))}
+    page = Map.fetch!(pages, ref)
+    {:noreply, answer_page(state, ref, page_error(page.what, {:stream, reason}))}
   end
 
   # The backstop for rows that never come: the caller has been waiting
@@ -3136,8 +3099,9 @@ defmodule HighWire.Timeline do
   # one "stray" log line apiece.
   def handle_info({:page_timeout, ref}, %{pages: pages} = state)
       when is_map_key(pages, ref) do
+    page = Map.fetch!(pages, ref)
     state = remember_abandoned(state, ref)
-    {:noreply, answer_page(state, ref, page_error("profile roots", :timeout))}
+    {:noreply, answer_page(state, ref, page_error(page.what, :timeout))}
   end
 
   # feed history items

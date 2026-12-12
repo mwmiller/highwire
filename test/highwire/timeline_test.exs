@@ -2568,6 +2568,42 @@ defmodule HighWire.TimelineTest do
       }
     end
 
+    # A feed page answers from the frames that land after the ask, the
+    # way a profile page does: the call returns without a reply and
+    # handle_info takes the frames until the answer goes out.
+    defp ask_page(state, view \\ :public) do
+      from = {self(), make_ref()}
+      {_tag, ask_ref} = from
+      {:noreply, state} = Timeline.handle_call({:feed, view, nil}, from, state)
+      [ref] = Map.keys(state.pages)
+      await_page(state, ref, ask_ref)
+    end
+
+    defp await_page(state, ref, ask_ref) do
+      receive do
+        {^ask_ref, reply} ->
+          {reply, state}
+
+        {HighWire.SSB.Client, ^ref, frame} ->
+          {:noreply, state} = Timeline.handle_info({HighWire.SSB.Client, ref, frame}, state)
+          await_page(state, ref, ask_ref)
+      after
+        200 -> flunk("a page never answered")
+      end
+    end
+
+    defp read_frames(state, _ref, 0), do: state
+
+    defp read_frames(state, ref, n) do
+      receive do
+        {HighWire.SSB.Client, ^ref, frame} ->
+          {:noreply, state} = Timeline.handle_info({HighWire.SSB.Client, ref, frame}, state)
+          read_frames(state, ref, n - 1)
+      after
+        200 -> flunk("a frame never landed")
+      end
+    end
+
     test "no engine behind the client is an offline error" do
       {:reply, reply, _state} =
         Timeline.handle_call({:feed, :public, nil}, {self(), make_ref()}, feed_state(nil))
@@ -2578,8 +2614,7 @@ defmodule HighWire.TimelineTest do
     test "a stream the engine refuses is a failure" do
       {:ok, client} = ScriptClient.start([{:error, :methodnotfound}])
 
-      {:reply, reply, _state} =
-        Timeline.handle_call({:feed, :public, nil}, {self(), make_ref()}, feed_state(client))
+      {reply, _state} = ask_page(feed_state(client))
 
       assert reply == {:error, :failed}
     end
@@ -2608,21 +2643,55 @@ defmodule HighWire.TimelineTest do
     test "a stream that opens and goes quiet is a timeout" do
       {:ok, client} = ScriptClient.start([])
 
-      {:reply, reply, _state} =
-        Timeline.handle_call({:feed, :public, nil}, {self(), make_ref()}, feed_state(client))
+      from = {self(), make_ref()}
+      {_tag, ask_ref} = from
+      {:noreply, state} = Timeline.handle_call({:feed, :public, nil}, from, feed_state(client))
+      [ref] = Map.keys(state.pages)
 
-      assert reply == {:error, :timeout}
+      # The backstop, the way the caller's own give-up would reach it.
+      {:noreply, state} = Timeline.handle_info({:page_timeout, ref}, state)
+
+      assert_received {^ask_ref, {:error, :timeout}}
+      assert state.pages == %{}
+    end
+
+    test "rows held up behind the reload still answer the ask" do
+      # The stream opens and then says nothing: the heartbeat's reload has
+      # the connection, and these rows are queued behind its own traffic.
+      # The call has already returned, so the page waits rather than
+      # giving up on a quiet second.
+      {:ok, client} = ScriptClient.start([])
+      state = feed_state(client)
+
+      from = {self(), make_ref()}
+      {_tag, ask_ref} = from
+      {:noreply, state} = Timeline.handle_call({:feed, :public, nil}, from, state)
+      [ref] = Map.keys(state.pages)
+
+      state =
+        Enum.reduce([root_item(1), root_item(2)], state, fn item, state ->
+          {:noreply, state} =
+            Timeline.handle_info({HighWire.SSB.Client, ref, {:item, item}}, state)
+
+          state
+        end)
+
+      assert Map.has_key?(state.pages, ref)
+
+      {:noreply, _state} = Timeline.handle_info({HighWire.SSB.Client, ref, :done}, state)
+
+      assert_received {^ask_ref, page}
+      assert length(page.rows) == 2
     end
 
     test "history spent without a marker is the true end: rows, no cursor, no more" do
       {:ok, client} = ScriptClient.start([{:item, root_item(1)}, {:item, root_item(2)}, :done])
 
-      {:reply, reply, _state} =
-        Timeline.handle_call({:feed, :public, nil}, {self(), make_ref()}, feed_state(client))
+      {page, _state} = ask_page(feed_state(client))
 
-      assert length(reply.rows) == 2
-      refute reply.more
-      assert reply.resume == nil
+      assert length(page.rows) == 2
+      refute page.more
+      assert page.resume == nil
     end
 
     test "a full page carries its cursor forward" do
@@ -2630,12 +2699,11 @@ defmodule HighWire.TimelineTest do
 
       {:ok, client} = ScriptClient.start([{:item, root_item(1)}, marker, :done])
 
-      {:reply, reply, _state} =
-        Timeline.handle_call({:feed, :public, nil}, {self(), make_ref()}, feed_state(client))
+      {page, _state} = ask_page(feed_state(client))
 
-      assert Enum.map(reply.rows, & &1.msg["key"]) == ["%root1.sha256"]
-      assert reply.more
-      assert reply.resume == 77
+      assert Enum.map(page.rows, & &1.msg["key"]) == ["%root1.sha256"]
+      assert page.more
+      assert page.resume == 77
     end
 
     test "the public wrapper passes the failure through unwrapped" do
@@ -2645,28 +2713,31 @@ defmodule HighWire.TimelineTest do
       assert {:error, :offline} = Timeline.feed(:public, nil)
     end
 
-    # The engine honors the limit a page asks for, but the drain stops
-    # reading the moment the page fills — and a drain that gives up
-    # stops reading long before. Either way the stream stays open and
-    # its surplus frames arrive later, with nothing left to file them
-    # under. They are dropped without a log line, the way a profile
-    # page's are: one "stray item dropped" apiece is a log line about
-    # nothing, and a full page's worth of them is a flood.
+    # The engine honors the limit a page asks for, but the page answers
+    # the moment it fills — and a page that times out answers long
+    # before. Either way the stream stays open and its surplus frames
+    # arrive later, with nothing left to file them under. They are
+    # dropped without a log line, the way a profile page's are: one
+    # "stray item dropped" apiece is a log line about nothing, and a
+    # full page's worth of them is a flood.
     test "surplus frames from a page that filled land without a stray" do
-      # Thirty-one rows for a thirty-wide page: the drain stops on the
+      # Thirty-one rows for a thirty-wide page: the page answers on the
       # thirty-first, and the stream goes on offering after that.
       rows = Enum.map(1..40, &root_item/1)
       {:ok, client} = ScriptClient.start(Enum.map(rows, &{:item, &1}))
       state = feed_state(client)
 
-      {:reply, reply, state} =
-        Timeline.handle_call({:feed, :public, nil}, {self(), make_ref()}, state)
+      from = {self(), make_ref()}
+      {_tag, ask_ref} = from
+      {:noreply, state} = Timeline.handle_call({:feed, :public, nil}, from, state)
+      [ref] = Map.keys(state.pages)
+      {page, state} = await_page(state, ref, ask_ref)
 
       # The page is the width it asked for however much the stream had
       # to offer — the surplus is not in it.
-      assert length(reply.rows) == 30
-      refute Enum.any?(reply.rows, &(&1.msg["key"] == "%root40.sha256"))
-      assert [ref] = MapSet.to_list(state.abandoned)
+      assert length(page.rows) == 30
+      refute Enum.any?(page.rows, &(&1.msg["key"] == "%root40.sha256"))
+      assert [^ref] = MapSet.to_list(state.abandoned)
 
       log =
         capture_debug(fn ->
@@ -2693,11 +2764,17 @@ defmodule HighWire.TimelineTest do
       {:ok, client} = ScriptClient.start(Enum.map(1..5, &{:item, root_item(&1)}))
       state = feed_state(client)
 
-      {:reply, reply, state} =
-        Timeline.handle_call({:feed, :public, nil}, {self(), make_ref()}, state)
+      from = {self(), make_ref()}
+      {_tag, ask_ref} = from
+      {:noreply, state} = Timeline.handle_call({:feed, :public, nil}, from, state)
+      [ref] = Map.keys(state.pages)
 
-      assert reply == {:error, :timeout}
-      assert [ref] = MapSet.to_list(state.abandoned)
+      # Five rows land, then the stream goes quiet: no fill, no end.
+      state = read_frames(state, ref, 5)
+      {:noreply, state} = Timeline.handle_info({:page_timeout, ref}, state)
+
+      assert_received {^ask_ref, {:error, :timeout}}
+      assert [^ref] = MapSet.to_list(state.abandoned)
 
       log =
         capture_debug(fn ->
@@ -3098,8 +3175,7 @@ defmodule HighWire.TimelineTest do
         pending: %{}
       }
 
-      {:reply, page, _state} =
-        Timeline.handle_call({:feed, :public, nil}, {self(), make_ref()}, state)
+      {page, _state} = ask_page(state)
 
       assert [row] = page.rows
 
