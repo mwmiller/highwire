@@ -1311,14 +1311,18 @@ document.addEventListener("keydown", e => {
 // The webview never grants new windows, so a target="_blank" click
 // dies silently. External URLs go to the shell, which opens the
 // system browser; same-origin links (LiveView navigation) and plain
-// browser previews keep their native behavior.
+// browser previews keep their native behavior. Blob links are the
+// exception: the webview has no download handler, so a file blob
+// (anything that is not a picture, a recording or a film) could never
+// be opened in it, and the system browser takes those too.
 const externalUrl = href => {
   try {
     const url = new URL(href, window.location.href)
-    if (url.origin === window.location.origin) return null
-    if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:") {
-      return url.href
+    if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "mailto:") {
+      return null
     }
+    if (url.origin === window.location.origin && !url.pathname.startsWith("/blob/")) return null
+    return url.href
   } catch (_) {}
   return null
 }
