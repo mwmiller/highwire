@@ -22,6 +22,7 @@ defmodule HighWireWeb.TimelineLive do
   require Logger
 
   alias HighWire.Avatar, as: Ident
+  alias HighWire.Blob
   alias HighWire.Contacts
   alias HighWire.CountWords
   alias HighWire.Drafts
@@ -115,7 +116,12 @@ defmodule HighWireWeb.TimelineLive do
       |> assign(compose_pending: false)
       |> assign(suggestions_pending: false)
       |> assign(mention_suggestions: [])
-      |> assign(paged: %{}, page_inflight: MapSet.new(), page_retries: %{})
+      |> assign(
+        paged: %{},
+        page_inflight: MapSet.new(),
+        page_retries: %{},
+        asked_blobs: MapSet.new()
+      )
       # Arrival shimmer: rows the next wave brings that this store
       # never saw. seen_keys is the top-window baseline — it only
       # moves when a real feed payload lands, so status-only
@@ -845,6 +851,33 @@ defmodule HighWireWeb.TimelineLive do
     socket
     |> assign(paged: paged)
     |> request_missing_profiles()
+    |> request_missing_blobs()
+  end
+
+  # Cursor-page rows sit outside the window the Timeline wants blobs
+  # for, so the bodies they show ask for their own blob refs. Each ref
+  # is asked once for this view, so refreshes do not ask again while the
+  # bytes are on their way. The engine keeps each want; this set lives
+  # only in the view.
+  defp request_missing_blobs(socket) do
+    refs =
+      socket.assigns.paged
+      |> Map.values()
+      |> Enum.flat_map(&Map.get(&1, :rows, []))
+      |> Enum.filter(&Map.get(&1, :paged, false))
+      |> Enum.flat_map(fn row ->
+        [text(row.msg) | Enum.map(Map.get(row, :recent, []), &text/1)]
+      end)
+      |> Enum.flat_map(&Blob.refs_in/1)
+      |> Enum.uniq()
+      |> Enum.reject(&MapSet.member?(socket.assigns.asked_blobs, &1))
+
+    if refs == [] do
+      socket
+    else
+      Timeline.want_blobs(refs)
+      assign(socket, :asked_blobs, MapSet.union(socket.assigns.asked_blobs, MapSet.new(refs)))
+    end
   end
 
   # Cursor pages, chips, likers and the rail's suggestions land outside

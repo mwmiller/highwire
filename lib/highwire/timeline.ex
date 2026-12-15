@@ -512,6 +512,22 @@ defmodule HighWire.Timeline do
   end
 
   @doc """
+  Ask the sidecar to want these blobs from peers.
+
+  One-shot: nothing is stored here. Views that show posts outside the
+  feed window — an open thread, a profile page, a cursor page — call
+  this for the blob refs their bodies name. Refs already on disk are
+  skipped; the engine keeps each want durably.
+  """
+  @spec want_blobs([binary()]) :: :ok
+  def want_blobs(refs) when is_list(refs) do
+    case Process.whereis(__MODULE__) do
+      nil -> :ok
+      pid -> GenServer.cast(pid, {:want_blobs, refs})
+    end
+  end
+
+  @doc """
   One page of an identity's threads (`patchwork.profile.roots`), newest
   root published first — used by the profile page so its feed scrolls
   without bound instead of stopping at a fixed window, in chronological
@@ -1419,6 +1435,20 @@ defmodule HighWire.Timeline do
 
     state = Map.put(state, :profile_wants, wants)
     {:noreply, kick_wanted_profiles(state)}
+  end
+
+  def handle_cast({:want_blobs, refs}, state) do
+    refs =
+      refs
+      |> Enum.filter(&(is_binary(&1) and not Blob.local?(&1)))
+      |> Enum.uniq()
+
+    if refs != [] and is_pid(state.client) and Process.alive?(state.client) do
+      client = state.client
+      spawn(fn -> want_missing_blobs(client, refs) end)
+    end
+
+    {:noreply, state}
   end
 
   defp put_active(state, pid) do
@@ -4445,7 +4475,7 @@ defmodule HighWire.Timeline do
     # The engine's name for a feed may be someone else's label for it; the
     # payload carries images, and the read model supplies the names.
     base = known |> Map.take(ids) |> Profile.with_names()
-    post_refs = post_image_refs(acc)
+    post_refs = post_blob_refs(acc)
 
     payload = %{
       feed: feed,
@@ -4598,10 +4628,10 @@ defmodule HighWire.Timeline do
     _kind, _reason -> if is_pid(client) and Process.alive?(client), do: :error, else: :stop
   end
 
-  # Avatars and post images whose blob we have never seen: register
+  # Avatars, post images and linked blobs we have never seen: register
   # wants so the sidecar pulls them from the gossip graph; /blob/ serves
   # a neutral missing-blob placeholder until the bytes land (the
-  # blobs.ls tail then bumps blob_rev and the UI refetches).
+  # blobs.ls tail then bumps blob_rev and the UI refreshes).
   #
   # The engine holds a want durably (`blob_want`) and re-advertises it,
   # so a ref only needs wanting once: this pass asks for the newly
@@ -4627,17 +4657,15 @@ defmodule HighWire.Timeline do
     Enum.map(profiles, fn {_id, p} -> p[:image] end)
   end
 
-  # Markdown image targets (![alt](&…sha256)) in post bodies — these are
-  # rendered inline, so their blobs are wanted alongside avatar images.
-  defp post_image_refs(acc) do
+  # Blob refs in post bodies — image targets, file links and bare refs —
+  # all ride as wants, so a link to a blob outside the local store asks
+  # peers for it instead of staying a missing link.
+  defp post_blob_refs(acc) do
     acc
     |> Enum.filter(&post?/1)
     |> Enum.map(fn msg -> content(msg)["text"] end)
     |> Enum.filter(&is_binary/1)
-    |> Enum.flat_map(fn body ->
-      Regex.scan(~r/!\[[^\]]*\]\(\s*(&[A-Za-z0-9+\/=_-]+\.sha256)/, body, capture: :all_but_first)
-      |> List.flatten()
-    end)
+    |> Enum.flat_map(&Blob.refs_in/1)
     |> Enum.uniq()
   end
 

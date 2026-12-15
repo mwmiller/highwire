@@ -14,6 +14,9 @@ defmodule HighWire.Blob do
   something else, and both the route and the renderer ask.
   """
 
+  # 32 digest bytes → 43 base64 data chars + optional '=' padding.
+  @blob_ref ~r/&[A-Za-z0-9+\/]{43}={0,2}\.sha256/
+
   @doc """
   The URL that serves the blob behind `ref`, or nil when the reference
   is not a valid sha256 blob id (callers fall back to the color tile).
@@ -40,6 +43,22 @@ defmodule HighWire.Blob do
   end
 
   def ref_to_hex(_), do: :error
+
+  @doc """
+  Every valid blob reference in `text`, in order and without duplicates.
+  Covers image targets, link targets and bare refs alike: any blob a
+  post names is a blob the reader may want to see.
+  """
+  @spec refs_in(binary()) :: [binary()]
+  def refs_in(text) when is_binary(text) do
+    @blob_ref
+    |> Regex.scan(text)
+    |> List.flatten()
+    |> Enum.filter(&match?({:ok, _}, ref_to_hex(&1)))
+    |> Enum.uniq()
+  end
+
+  def refs_in(_), do: []
 
   @doc """
   The SSB reference (`&<base64>.sha256`) for these bytes — the string a

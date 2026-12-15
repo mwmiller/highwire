@@ -9,6 +9,7 @@ defmodule HighWire.TimelineTest do
   # quiet, so: never async.
   use ExUnit.Case, async: false
 
+  alias HighWire.Blob
   alias HighWire.Chess.Game
   alias HighWire.SSB.Client
   alias HighWire.SSB.MessageIndex
@@ -2112,6 +2113,42 @@ defmodule HighWire.TimelineTest do
       # own schedule rather than ahead of the names it just resolved.
       assert eventual(fn ->
                Enum.any?(FakeClient.calls(client), &match?({["blobs", "want"], [^img]}, &1))
+             end)
+    end
+
+    test "a linked blob is wanted like an image" do
+      client = start_supervised!(%{id: :link_blob_client, start: {FakeClient, :start_link, [nil]}})
+      ref = Blob.ref("linked")
+
+      post =
+        msg("@me.ed25519", "%link=.sha256", 5_000, %{
+          "type" => "post",
+          "text" => "[the page](#{ref})"
+        })
+
+      st = drain_state(pending: %{123 => "@me.ed25519"}, acc: [post], client: client)
+
+      {:noreply, st} = Timeline.handle_info({Client, 123, :done}, st)
+
+      assert st.profile_fetching?
+      assert_receive {:profiles_fetched, _}, 2_000
+
+      assert eventual(fn ->
+               Enum.any?(FakeClient.calls(client), &match?({["blobs", "want"], [^ref]}, &1))
+             end)
+    end
+
+    test "a view asks for its own missing blobs without storing a set" do
+      client = start_supervised!(%{id: :view_blob_client, start: {FakeClient, :start_link, [nil]}})
+      ref = Blob.ref("view-wanted")
+      st = drain_state(pending: %{}, acc: [], client: client)
+
+      {:noreply, st2} = Timeline.handle_cast({:want_blobs, [ref]}, st)
+
+      assert st2 == st
+
+      assert eventual(fn ->
+               Enum.any?(FakeClient.calls(client), &match?({["blobs", "want"], [^ref]}, &1))
              end)
     end
 

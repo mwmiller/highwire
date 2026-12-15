@@ -213,6 +213,23 @@
 .md-body p { margin: 0.4em 0; }
 .md-body a { color: var(--accent); text-decoration: none; }
 .md-body a:hover { text-decoration: underline; }
+/* A link to a blob says whether its bytes are here yet. */
+.md-body a[data-blob-state]::after {
+  content: attr(data-blob-state);
+  margin-left: 0.4em;
+  padding: 0 0.35em;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 0.72em;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  vertical-align: 0.08em;
+  opacity: 0.8;
+}
+.md-body a[data-blob-state="missing"]::after {
+  color: var(--warn-text);
+  border-style: dashed;
+}
 .md-body ul { list-style: disc; margin: 0.4em 0; padding-left: 1.4em; }
 .md-body ol { list-style: decimal; margin: 0.4em 0; padding-left: 1.4em; }
 .md-body li { margin: 0.15em 0; }

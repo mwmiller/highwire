@@ -203,6 +203,21 @@ defmodule HighWire.BlobTest do
     hex
   end
 
+  describe "refs_in/1" do
+    test "finds image targets, link targets and bare refs, once each" do
+      a = Blob.ref("a")
+      b = Blob.ref("b")
+      text = "![img](#{a}) [file](#{b}) see #{a} and &notaref.sha256"
+
+      assert Blob.refs_in(text) == [a, b]
+    end
+
+    test "a post with no refs has none" do
+      assert Blob.refs_in("plain text") == []
+      assert Blob.refs_in(nil) == []
+    end
+  end
+
   describe "ref/1" do
     test "is the id the engine hashes back: &<standard base64 sha256>.sha256" do
       # erlbutt's hash_id/1 is "&" ++ base64:encode(sha256(Blob)) ++

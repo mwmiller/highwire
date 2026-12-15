@@ -16,6 +16,7 @@ defmodule HighWireWeb.PostLive do
   require Logger
 
   alias HighWire.Avatar, as: Ident
+  alias HighWire.Blob
   alias HighWire.Drafts
   alias HighWire.Markdown
   alias HighWire.SSB.Relations
@@ -78,7 +79,8 @@ defmodule HighWireWeb.PostLive do
        thread_sig: nil,
        thread_retry: nil,
        thread_retry_ms: @thread_retry_ms,
-       blob_rev: 0
+       blob_rev: 0,
+       asked_blobs: MapSet.new()
      )}
   end
 
@@ -205,35 +207,57 @@ defmodule HighWireWeb.PostLive do
     relationships = relationships(payload, root, replies)
 
     socket
-    |> assign(
-      raw_key: raw_key,
-      status: status,
-      root: root,
-      replies: replies,
-      not_found: not_found,
-      # A picked reply that is no longer in the thread has nothing left
-      # to answer, so the composer goes back to the thread root.
-      reply_key: live_reply_key(socket.assigns.reply_key, replies),
-      # Which message of this thread the path named, so the anchor that
-      # carries the landing hook is rendered on it and nowhere else.
-      focus_key: post && post.focus,
-      # Same accumulate as handle_info — snapshot payloads evict the same
-      # way broadcasts do, and a reload here must not undo a fill-in.
-      profiles:
-        Map.merge(Map.get(socket.assigns, :profiles, %{}), Map.get(payload, :profiles, %{})),
-      like_counts: Map.get(payload, :like_counts, %{}),
-      likes_by: Map.get(payload, :likes_by, %{}),
-      my_likes: Map.get(payload, :my_likes, []),
-      self_id: Map.get(payload, :self_id),
-      relationships: relationships,
-      # Recomputed even for a thread we kept: the signature is built from
-      # the messages on screen, so a new reply in the payload is news and
-      # a broadcast that touches none of them is not.
-      thread_sig: thread_sig(payload, root, replies),
-      blob_rev: Map.get(payload, :blob_rev, 0)
-    )
-    |> request_missing_profiles()
-    |> retry_unfinished_read(retry?)
+      |> assign(
+        raw_key: raw_key,
+        status: status,
+        root: root,
+        replies: replies,
+        not_found: not_found,
+        # A picked reply that is no longer in the thread has nothing left
+        # to answer, so the composer goes back to the thread root.
+        reply_key: live_reply_key(socket.assigns.reply_key, replies),
+        # Which message of this thread the path named, so the anchor that
+        # carries the landing hook is rendered on it and nowhere else.
+        focus_key: post && post.focus,
+        # Same accumulate as handle_info — snapshot payloads evict the same
+        # way broadcasts do, and a reload here must not undo a fill-in.
+        profiles:
+          Map.merge(Map.get(socket.assigns, :profiles, %{}), Map.get(payload, :profiles, %{})),
+        like_counts: Map.get(payload, :like_counts, %{}),
+        likes_by: Map.get(payload, :likes_by, %{}),
+        my_likes: Map.get(payload, :my_likes, []),
+        self_id: Map.get(payload, :self_id),
+        relationships: relationships,
+        # Recomputed even for a thread we kept: the signature is built from
+        # the messages on screen, so a new reply in the payload is news and
+        # a broadcast that touches none of them is not.
+        thread_sig: thread_sig(payload, root, replies),
+        blob_rev: Map.get(payload, :blob_rev, 0)
+      )
+      |> request_missing_profiles()
+      |> retry_unfinished_read(retry?)
+      |> want_blobs()
+  end
+
+  # A thread can sit outside the feed window, so its own body and replies
+  # ask for the blobs they name. Each ref is asked once for this view, so
+  # reloads and broadcasts do not ask again while the bytes are on their
+  # way. The engine keeps each want; this set lives only in the view.
+  defp want_blobs(socket) do
+    refs =
+      [socket.assigns.root | socket.assigns.replies]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.flat_map(&Blob.refs_in(text(&1)))
+      |> Enum.uniq()
+
+    new = Enum.reject(refs, &MapSet.member?(socket.assigns.asked_blobs, &1))
+
+    if new == [] do
+      socket
+    else
+      Timeline.want_blobs(new)
+      assign(socket, :asked_blobs, MapSet.union(socket.assigns.asked_blobs, MapSet.new(new)))
+    end
   end
 
   defp retry_unfinished_read(socket, true) do

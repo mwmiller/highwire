@@ -73,7 +73,9 @@ defmodule HighWire.MarkdownTest do
       html = Markdown.to_html("![audio:song.mp3](#{blob_ref("song")})", blob_rev: 4)
 
       assert html =~ ~s(<audio controls preload="none" src="/blob/#{hex}?v=4"></audio>)
-      assert html =~ ~s(<a href="/blob/#{hex}?v=4">audio:song.mp3</a>)
+
+      assert html =~
+               ~s(<a href="/blob/#{hex}?v=4" data-blob-state="loaded">audio:song.mp3</a>)
       refute html =~ "<img"
     end
 
@@ -89,7 +91,9 @@ defmodule HighWire.MarkdownTest do
       hex = put_blob("form", "%PDF-1.4 rest")
       html = Markdown.to_html("![the form](#{blob_ref("form")})", blob_rev: 1)
 
-      assert html =~ ~s(<a href="/blob/#{hex}?v=1">the form</a>)
+      assert html =~
+               ~s(<a href="/blob/#{hex}?v=1" data-blob-state="loaded">the form</a>)
+
       refute html =~ "<img"
     end
 
@@ -97,7 +101,9 @@ defmodule HighWire.MarkdownTest do
       hex = put_blob("page", "<!DOCTYPE html><html><body>hi</body></html>")
       html = Markdown.to_html("![the page](#{blob_ref("page")})", blob_rev: 3)
 
-      assert html =~ ~s(<a href="/blob/#{hex}?v=3">the page</a>)
+      assert html =~
+               ~s(<a href="/blob/#{hex}?v=3" data-blob-state="loaded">the page</a>)
+
       refute html =~ "<img"
     end
 
@@ -114,7 +120,21 @@ defmodule HighWire.MarkdownTest do
       ref = blob_ref("thefile")
 
       assert Markdown.to_html("[the file](#{ref})") =~
-               ~s(<a href="/blob/#{hex("thefile")}">the file</a>)
+               ~s(<a href="/blob/#{hex("thefile")}" data-blob-state="missing">the file</a>)
+    end
+
+    test "a blob link shows missing until the bytes arrive, then loaded" do
+      ref = blob_ref("arrives")
+      hex = hex("arrives")
+
+      missing = Markdown.to_html("[the page](#{ref})", blob_rev: 1)
+      assert missing =~ ~s(href="/blob/#{hex}?v=1" data-blob-state="missing")
+
+      put_blob("arrives", "<!DOCTYPE html><html><body>hi</body></html>")
+
+      arrived = Markdown.to_html("[the page](#{ref})", blob_rev: 2)
+      assert arrived =~ ~s(href="/blob/#{hex}?v=2" data-blob-state="loaded")
+      refute arrived =~ "missing"
     end
 
     test "a picture stays a picture" do
@@ -129,7 +149,9 @@ defmodule HighWire.MarkdownTest do
       hex = put_blob("nameless", <<0xFF, 0xFB, "frame">>)
       html = Markdown.to_html("![](#{blob_ref("nameless")})", blob_rev: 1)
 
-      assert html =~ ~s(<a href="/blob/#{hex}?v=1">)
+      assert html =~
+               ~s(<a href="/blob/#{hex}?v=1" data-blob-state="loaded">)
+
       # the reference is the label, escaped the way text is
       assert html =~ ~s(>#{String.replace(blob_ref("nameless"), "&", "&amp;")}</a>)
     end
@@ -151,7 +173,7 @@ defmodule HighWire.MarkdownTest do
       ref = blob_ref("bare")
       html = Markdown.to_html("see #{ref}")
 
-      assert html =~ ~s(<a href="/blob/#{hex("bare")}">)
+      assert html =~ ~s(<a href="/blob/#{hex("bare")}" data-blob-state="missing")
     end
 
     test "@feed-id mentions link to the identity view" do

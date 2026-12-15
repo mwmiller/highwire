@@ -14,6 +14,7 @@ defmodule HighWireWeb.ProfileLive do
   require Logger
 
   alias HighWire.Avatar, as: Ident
+  alias HighWire.Blob
   alias HighWire.Markdown
   alias HighWire.SSB.{Profile, Relations}
   alias HighWire.Timeline
@@ -39,6 +40,7 @@ defmodule HighWireWeb.ProfileLive do
      socket
      |> assign(:page_title, "Profile")
      |> assign(:blob_rev, 0)
+     |> assign(:asked_blobs, MapSet.new())
      |> assign(:status, :disabled)
      |> assign(:id, nil)
      |> assign(:profile, nil)
@@ -92,14 +94,16 @@ defmodule HighWireWeb.ProfileLive do
     ensure_relations_profiles(relations)
 
     {:noreply,
-     assign(socket,
+     socket
+     |> assign(
        blob_rev: Map.get(payload, :blob_rev, 0),
        follows: follows,
        blocked: blocked,
        self_id: self_id,
        relations: relations,
        profile: Timeline.profile(socket.assigns.id) || socket.assigns.profile
-     )}
+     )
+     |> request_missing_blobs()}
   end
 
   # The publish itself, behind the held-down button. The render that
@@ -170,13 +174,15 @@ defmodule HighWireWeb.ProfileLive do
       {:noreply, socket}
     else
       {:noreply,
-       assign(socket,
+       socket
+       |> assign(
          messages: messages,
          posts_error: posts_error,
          posts_loading?: false,
          resume: resume,
          more: more
-       )}
+       )
+       |> request_missing_blobs()}
     end
   end
 
@@ -191,12 +197,14 @@ defmodule HighWireWeb.ProfileLive do
           new = Enum.filter(rows, &post?/1)
 
           {:noreply,
-           assign(socket,
+           socket
+           |> assign(
              messages: socket.assigns.messages ++ new,
              resume: resume,
              more: more,
              loading_more: false
-           )}
+           )
+           |> request_missing_blobs()}
 
         {:error, _reason} ->
           {:noreply, assign(socket, :loading_more, false)}
@@ -238,13 +246,15 @@ defmodule HighWireWeb.ProfileLive do
         {messages, resume, more, posts_error} = fetch_posts(id)
 
         {:noreply,
-         assign(socket,
+         socket
+         |> assign(
            messages: messages,
            posts_error: posts_error,
            resume: resume,
            more: more,
            loading_more: false
-         )}
+         )
+         |> request_missing_blobs()}
     end
   end
 
@@ -532,7 +542,8 @@ defmodule HighWireWeb.ProfileLive do
       ensure_relations_profiles(relations)
     end
 
-    assign(socket,
+    socket
+    |> assign(
       status: viewer.status,
       id: id,
       profile: Timeline.profile(id),
@@ -555,6 +566,32 @@ defmodule HighWireWeb.ProfileLive do
       about_error: nil,
       loading_more: false
     )
+    |> request_missing_blobs()
+  end
+
+  # Posts outside the feed window ask for the blobs their bodies name.
+  # Each ref is asked once for this view, so broadcasts and more posts do
+  # not ask again while the bytes are on their way. The engine keeps each
+  # want; this set lives only in the view.
+  defp request_missing_blobs(socket) do
+    description =
+      case socket.assigns.profile do
+        %{description: description} when is_binary(description) -> description
+        _ -> ""
+      end
+
+    refs =
+      [description | Enum.map(socket.assigns.messages, &text/1)]
+      |> Enum.flat_map(&Blob.refs_in/1)
+      |> Enum.uniq()
+      |> Enum.reject(&MapSet.member?(socket.assigns.asked_blobs, &1))
+
+    if refs == [] do
+      socket
+    else
+      Timeline.want_blobs(refs)
+      assign(socket, :asked_blobs, MapSet.union(socket.assigns.asked_blobs, MapSet.new(refs)))
+    end
   end
 
   # The page either comes or it does not, and the two are told apart

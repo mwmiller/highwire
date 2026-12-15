@@ -6,7 +6,8 @@ defmodule HighWire.Markdown do
 
     * bare `&<base64>.sha256` refs and `![](&…)` / `[](&…)` targets
       resolve to local blob URLs (`/blob/<hex>`, cache-busted with `?v=`
-      when a blob revision is given)
+      when a blob revision is given), and a link says whether its blob is
+      loaded or still missing
     * a blob in an image slot rides as what its bytes say: a picture
       stays a picture, a recording or a film becomes a player, anything
       else a link to the file
@@ -92,6 +93,7 @@ defmodule HighWire.Markdown do
         |> String.replace("<!-- raw HTML omitted -->", "")
         |> String.replace("<img ", ~s|<img loading="lazy" onerror="this.remove()" |)
         |> media_players(rev)
+        |> blob_links(rev)
         # comrak drops node attrs on links, so target/rel are injected on
         # render. http(s) only: mailto and local links stay in-app.
         |> String.replace(
@@ -337,6 +339,25 @@ defmodule HighWire.Markdown do
         url = bust("/blob/" <> hex, rev)
 
         ~s(<#{kind} controls preload="none" src="#{url}"></#{kind}><a href="#{url}"#{rest}>)
+      end
+    )
+  end
+
+  # A link to a blob shows whether its bytes are here or still on their
+  # way. The blob revision in the URL and in the render cache moves when
+  # the bytes land, so a missing link updates to loaded without a reload.
+  defp blob_links(html, rev) do
+    Regex.replace(
+      ~r/<a href="\/blob\/([0-9a-f]{64})(?:\?[^"]*)?"([^>]*)>(.*?)<\/a>/su,
+      html,
+      fn _match, hex, rest, inner ->
+        state =
+          case Blob.media_type(Blob.ref_from_hex(hex)) do
+            :missing -> "missing"
+            _kind -> "loaded"
+          end
+
+        ~s(<a href="#{bust("/blob/" <> hex, rev)}"#{rest} data-blob-state="#{state}">#{inner}</a>)
       end
     )
   end
