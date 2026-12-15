@@ -244,6 +244,25 @@ defmodule HighWireWeb.BlobControllerTest do
     assert csp =~ "sandbox"
   end
 
+  test "an html blob is sandboxed, so a linked page cannot script", %{
+    conn: conn,
+    hex: hex,
+    cache: cache
+  } do
+    File.mkdir_p!(Path.dirname(cache))
+    File.write!(cache, "<!DOCTYPE html><html><body><script>alert(1)</script></body></html>")
+
+    conn = get(conn, "/blob/#{hex}")
+
+    assert response(conn, 200) =~ "<!DOCTYPE html>"
+    assert media_type(conn) == "text/html"
+    assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+
+    assert [csp] = get_resp_header(conn, "content-security-policy")
+    assert csp =~ "sandbox"
+    refute csp =~ "allow-scripts"
+  end
+
   test "raster blobs carry nosniff too", %{conn: conn, hex: hex, cache: cache} do
     File.mkdir_p!(Path.dirname(cache))
     File.write!(cache, @png)

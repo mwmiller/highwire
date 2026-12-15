@@ -93,6 +93,14 @@ defmodule HighWire.MarkdownTest do
       refute html =~ "<img"
     end
 
+    test "an HTML blob in the image slot is a link to the page, not a picture" do
+      hex = put_blob("page", "<!DOCTYPE html><html><body>hi</body></html>")
+      html = Markdown.to_html("![the page](#{blob_ref("page")})", blob_rev: 3)
+
+      assert html =~ ~s(<a href="/blob/#{hex}?v=3">the page</a>)
+      refute html =~ "<img"
+    end
+
     test "a picture linked to its own bytes keeps the picture, not the link" do
       hex = put_blob("selflink", <<0x89, "PNG", 0x0D, 0x0A, 0x1A, 0x0A, "bytes">>)
       ref = blob_ref("selflink")
@@ -129,9 +137,11 @@ defmodule HighWire.MarkdownTest do
     test "the marker a preview shows names what the media is" do
       put_blob("marker-audio", <<0xFF, 0xFB, "frame">>)
       put_blob("marker-image", <<0x89, "PNG", 0x0D, 0x0A, 0x1A, 0x0A, "bytes">>)
+      put_blob("marker-html", "<!DOCTYPE html><html></html>")
 
       assert Markdown.marker(blob_ref("marker-audio")) == "[audio]"
       assert Markdown.marker(blob_ref("marker-image")) == "[image]"
+      assert Markdown.marker(blob_ref("marker-html")) == "[file]"
       assert Markdown.marker(blob_ref("marker-gone")) == "[image]"
     end
   end

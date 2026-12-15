@@ -148,7 +148,7 @@ defmodule HighWire.Blob do
   audio file can be a player rather than a picture that cannot load.
   `:missing` when the bytes have not arrived yet.
   """
-  @spec media_type(binary()) :: :image | :audio | :video | :file | :missing
+  @spec media_type(binary()) :: :image | :audio | :video | :html | :file | :missing
   def media_type(ref) when is_binary(ref) do
     case ref_to_hex(ref) do
       {:ok, hex} -> kind_of(hex)
@@ -180,7 +180,7 @@ defmodule HighWire.Blob do
   the same answer `media_type/1` gives for a ref, for a caller that
   already has the path.
   """
-  @spec file_kind(Path.t()) :: :image | :audio | :video | :file
+  @spec file_kind(Path.t()) :: :image | :audio | :video | :html | :file
   def file_kind(path), do: kind(content_type(path))
 
   @doc false
@@ -234,6 +234,7 @@ defmodule HighWire.Blob do
   defp kind({:ok, "image/" <> _}), do: :image
   defp kind({:ok, "audio/" <> _}), do: :audio
   defp kind({:ok, "video/" <> _}), do: :video
+  defp kind({:ok, "text/html"}), do: :html
   defp kind(_), do: :file
 
   # Magic bytes. An MPEG audio frame starts with eleven set bits, which
@@ -277,7 +278,14 @@ defmodule HighWire.Blob do
   defp mime(<<_::32, "ftyp", _brand::binary-size(4), _::binary>>), do: "video/mp4"
   defp mime(<<0x1A, 0x45, 0xDF, 0xA3, _::binary>>), do: "video/webm"
   defp mime(<<"%PDF-", _::binary>>), do: "application/pdf"
-  defp mime(_), do: "application/octet-stream"
+
+  # An HTML document says so at the top: a byte order mark and whitespace
+  # may come first, and the tag or doctype may be in any case.
+  defp mime(head) do
+    if Regex.match?(~r/\A(?:\xEF\xBB\xBF)?\s*<(?:!doctype\s+html\b|html[\s>])/i, head),
+      do: "text/html",
+      else: "application/octet-stream"
+  end
 
   # A compatible brand sits every four bytes from byte 16; the head
   # read carries the first eight of them.

@@ -160,6 +160,19 @@ defmodule HighWireWeb.BlobsLiveTest do
       assert html =~ "Sound"
       refute html =~ ">audio<"
     end
+
+    test "an HTML blob has its own kind and filter", %{conn: conn} do
+      publish([blob(1, kind: :html), blob(2, kind: :file)])
+
+      {:ok, view, html} = live(conn, "/blobs?kind=html")
+
+      assert html =~ ~s(uppercase tracking-wider">HTML<)
+      assert html =~ hex(1)
+      refute html =~ hex(2)
+
+      html = render_click(view, "filter", %{"kind" => "all"})
+      assert html =~ hex(2)
+    end
   end
 
   describe "ordering" do

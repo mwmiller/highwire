@@ -199,18 +199,25 @@ defmodule HighWireWeb.BlobController do
   # `&<blob>.sha256`. The sandbox costs the ordinary case nothing (an
   # `<img>` load ignores CSP) and removes script execution from a
   # document context, which is the whole attack.
-  defp put_blob_headers(conn, "image/svg+xml") do
-    conn
-    |> put_resp_header("x-content-type-options", "nosniff")
-    |> put_resp_header(
-      "content-security-policy",
-      "sandbox; default-src 'none'; style-src 'unsafe-inline'"
-    )
+  defp put_blob_headers(conn, type) do
+    conn = put_resp_header(conn, "x-content-type-options", "nosniff")
+
+    if type in ["image/svg+xml", "text/html"] do
+      put_resp_header(conn, "content-security-policy", sandbox_csp(type))
+    else
+      conn
+    end
   end
 
-  defp put_blob_headers(conn, _type) do
-    put_resp_header(conn, "x-content-type-options", "nosniff")
+  # A page needs its pictures and its own inline styling to read as one;
+  # neither can reach out of the sandbox. Scripts, forms and frames stay
+  # off: in a browser the blob shares the app's origin, and the sandbox
+  # drops it to a unique one.
+  defp sandbox_csp("text/html") do
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:"
   end
+
+  defp sandbox_csp(_svg), do: "sandbox; default-src 'none'; style-src 'unsafe-inline'"
 
   def ident(conn, %{"key" => key}) do
     with {:ok, id} <- id_key(key),

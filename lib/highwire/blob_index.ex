@@ -72,7 +72,7 @@ defmodule HighWire.BlobIndex do
   def parents, do: get(:parents, %{})
 
   @doc "How many blobs there are, overall and by kind."
-  def counts, do: get(:counts, %{all: 0, image: 0, audio: 0, video: 0, file: 0})
+  def counts, do: get(:counts, %{all: 0, image: 0, audio: 0, video: 0, html: 0, file: 0})
 
   @doc "`:ready`, or `:indexing` while the first sweep is still running."
   def status, do: get(:status, :indexing)
@@ -274,19 +274,43 @@ defmodule HighWire.BlobIndex do
   defp load do
     case open() do
       :ok ->
-        :dets.foldl(
-          fn {hex, ref, kind, size, mtime}, acc ->
-            [%{hex: hex, ref: ref, kind: kind, size: size, mtime: mtime} | acc]
-          end,
-          [],
-          @table
-        )
+        rows =
+          :dets.foldl(
+            fn {hex, ref, kind, size, mtime}, acc ->
+              [%{hex: hex, ref: ref, kind: kind, size: size, mtime: mtime} | acc]
+            end,
+            [],
+            @table
+          )
+          |> Enum.map(&retell_and_save/1)
+
+        :dets.sync(@table)
+        rows
 
       {:error, reason} ->
         Logger.warning("blob index could not open its table: #{inspect(reason)}")
         []
     end
   end
+
+  # A row stored as a plain file is read again once: the bytes never
+  # change, but the list of kinds the code can tell apart grows (an HTML
+  # page was a file until it was recognized), so the header may say more
+  # now than it did when the row was written. A new kind is written back
+  # so the header is read only this one time.
+  defp retell_and_save(%{kind: :file} = row) do
+    with path when is_binary(path) <- Blob.store_path(row.hex),
+         true <- File.regular?(path),
+         kind when kind != :file <- Blob.file_kind(path) do
+      row = %{row | kind: kind}
+      :dets.insert(@table, row_record(row))
+      row
+    else
+      _ -> row
+    end
+  end
+
+  defp retell_and_save(row), do: row
 
   defp open do
     case :dets.open_file(@table, [
@@ -311,7 +335,7 @@ defmodule HighWire.BlobIndex do
   end
 
   defp counts_of(rows) do
-    base = %{all: length(rows), image: 0, audio: 0, video: 0, file: 0}
+    base = %{all: length(rows), image: 0, audio: 0, video: 0, html: 0, file: 0}
 
     Enum.reduce(rows, base, fn row, acc ->
       Map.update!(acc, row.kind, &(&1 + 1))

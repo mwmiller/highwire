@@ -71,7 +71,7 @@ defmodule HighWire.Markdown do
     case Blob.media_type(ref) do
       :audio -> "[audio]"
       :video -> "[video]"
-      :file -> "[file]"
+      kind when kind in [:file, :html] -> "[file]"
       _kind -> "[image]"
     end
   end
@@ -286,7 +286,7 @@ defmodule HighWire.Markdown do
     case Blob.media_type(url) do
       :audio -> {:player, "audio", hex}
       :video -> {:player, "video", hex}
-      :file -> {:file, bust("/blob/" <> hex, rev)}
+      kind when kind in [:file, :html] -> {:file, bust("/blob/" <> hex, rev)}
       _kind -> {:image, bust("/blob/" <> hex, rev)}
     end
   end

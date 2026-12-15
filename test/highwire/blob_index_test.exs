@@ -70,6 +70,39 @@ defmodule HighWire.BlobIndexTest do
     assert text =~ "A picture in the field"
   end
 
+  test "a stored file row whose header says HTML is saved as HTML once" do
+    bytes = "<!doctype html><title>page</title>"
+    ref = Blob.ref(bytes)
+    {:ok, hex} = Blob.ref_to_hex(ref)
+
+    path = Blob.store_path(hex)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, bytes)
+
+    # A row written before HTML had its own kind.
+    {:ok, :highwire_blob_index} =
+      :dets.open_file(:highwire_blob_index, file: String.to_charlist(dets_path()), type: :set, keypos: 1)
+
+    :dets.insert(:highwire_blob_index, {hex, ref, :file, byte_size(bytes), 1})
+    :dets.sync(:highwire_blob_index)
+    :dets.close(:highwire_blob_index)
+
+    Phoenix.PubSub.subscribe(HighWire.PubSub, BlobIndex.topic())
+    start_index()
+    assert_receive :updated, 5_000
+
+    assert Enum.find(BlobIndex.rows(), &(&1.hex == hex)).kind == :html
+
+    stop_index()
+    {:ok, :highwire_blob_index} =
+      :dets.open_file(:highwire_blob_index, file: String.to_charlist(dets_path()), type: :set, keypos: 1)
+
+    [{^hex, ^ref, kind, _, _}] = :dets.lookup(:highwire_blob_index, hex)
+    :dets.close(:highwire_blob_index)
+
+    assert kind == :html
+  end
+
   # A fresh VM starts with none of these; a restart inside one leaves
   # them behind, so the test clears them to reproduce a real boot.
   defp forget do

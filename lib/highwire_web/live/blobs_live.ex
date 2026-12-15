@@ -57,7 +57,7 @@ defmodule HighWireWeb.BlobsLive do
   # narrows them; past the list, the box still filters by any name or key.
   @author_hints 40
 
-  @kinds [:all, :image, :audio, :video, :file]
+  @kinds [:all, :image, :audio, :video, :html, :file]
   @attachments [:any, :attached, :loose]
   @bands [:any, :small, :medium, :large]
   @ages [:any, :day, :week, :month, :year]
@@ -562,12 +562,14 @@ defmodule HighWireWeb.BlobsLive do
   defp kind_label(:image), do: "Images"
   defp kind_label(:audio), do: "Audio"
   defp kind_label(:video), do: "Video"
+  defp kind_label(:html), do: "HTML"
   defp kind_label(:file), do: "Files"
 
   # One blob's own kind, for the line under its words.
   defp kind_word(:image), do: "Image"
   defp kind_word(:audio), do: "Sound"
   defp kind_word(:video), do: "Film"
+  defp kind_word(:html), do: "HTML"
   defp kind_word(:file), do: "File"
 
   defp post_label(:any), do: "Any"
@@ -675,7 +677,6 @@ defmodule HighWireWeb.BlobsLive do
     ~H"""
     <span class="flex flex-col items-center gap-1 text-faint" aria-hidden="true">
       <svg
-        :if={@kind == :audio}
         class="h-6 w-6"
         viewBox="0 0 24 24"
         fill="none"
@@ -684,35 +685,24 @@ defmodule HighWireWeb.BlobsLive do
         stroke-linecap="round"
         stroke-linejoin="round"
       >
-        <path d="M9 18V5l11-2v13" />
-        <circle cx="6" cy="18" r="3" />
-        <circle cx="17" cy="16" r="3" />
-      </svg>
-      <svg
-        :if={@kind == :video}
-        class="h-6 w-6"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <path d="M10 9.5l5 2.5-5 2.5z" />
-      </svg>
-      <svg
-        :if={@kind == :file}
-        class="h-6 w-6"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-        <path d="M14 3v5h5" />
+        <g :if={@kind == :audio}>
+          <path d="M9 18V5l11-2v13" />
+          <circle cx="6" cy="18" r="3" />
+          <circle cx="17" cy="16" r="3" />
+        </g>
+        <g :if={@kind == :video}>
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M10 9.5l5 2.5-5 2.5z" />
+        </g>
+        <g :if={@kind == :html}>
+          <path d="M8 9l-3 3 3 3" />
+          <path d="M16 9l3 3-3 3" />
+          <path d="M13.5 7l-3 10" />
+        </g>
+        <g :if={@kind == :file}>
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+          <path d="M14 3v5h5" />
+        </g>
       </svg>
       <span class="text-[10px] uppercase tracking-wider">{kind_word(@kind)}</span>
     </span>
@@ -919,7 +909,7 @@ defmodule HighWireWeb.BlobsLive do
         <div class="mx-auto max-w-4xl px-6 py-10">
           <h1 class="text-xl font-bold text-paper">Blobs</h1>
           <p class="mt-2 text-sm text-dim">
-            Everything in this machine's blob store — images, sound, film and files —
+            Everything in this machine's blob store — images, sound, film, HTML pages and files —
             read with the post that carried each one.
           </p>
 

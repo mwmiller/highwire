@@ -97,6 +97,12 @@ defmodule HighWire.BlobTest do
       assert Blob.media_type(ref_for(hex)) == :file
     end
 
+    test "an HTML document is HTML" do
+      hex = put_blob("page", "<!DOCTYPE html><html><body>hi</body></html>")
+
+      assert Blob.media_type(ref_for(hex)) == :html
+    end
+
     test "bytes that have not arrived are missing" do
       hex = :crypto.strong_rand_bytes(32) |> Base.encode16(case: :lower)
 
@@ -164,6 +170,13 @@ defmodule HighWire.BlobTest do
       path = Path.join(Blob.cache_root(), hex)
 
       assert Blob.content_type(path) == {:ok, "video/mp4"}
+    end
+
+    test "an HTML document says text/html, whatever the case or leading space" do
+      hex = put_blob("html-type", "\n  <!doctype HTML><title>x</title>")
+      path = Path.join(Blob.cache_root(), hex)
+
+      assert Blob.content_type(path) == {:ok, "text/html"}
     end
 
     test "an unreadable file has no type" do
