@@ -81,6 +81,29 @@ defmodule HighWire.SSB.ConnSuppressTest do
     end
   end
 
+  describe "hopeless_from_ledger/2" do
+    test "picks book addresses named by the ledger" do
+      dead = "net:dead.example:8008~shs:key"
+      stopped = "net:stopped.example:8008~shs:key"
+
+      book = [
+        peer(dead),
+        peer("net:live.example:8008~shs:key"),
+        peer(stopped, %{"autoconnect" => false})
+      ]
+
+      rows = [[dead], [stopped], ["net:gone.example:8008~shs:key"]]
+
+      assert ConnSuppress.hopeless_from_ledger(book, rows) == [dead]
+    end
+
+    test "ignores malformed ledger rows" do
+      addr = "net:a.example:8008~shs:key"
+
+      assert ConnSuppress.hopeless_from_ledger([peer(addr)], [[addr, 10, 0], [:bad]]) == []
+    end
+  end
+
   describe "apply/1" do
     setup do
       home = Path.join(System.tmp_dir!(), "conn_suppress_#{System.unique_integer([:positive])}")

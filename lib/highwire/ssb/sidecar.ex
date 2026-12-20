@@ -57,6 +57,11 @@ defmodule HighWire.SSB.Sidecar do
   # is both cheap (one kill -0 or TCP connect) and quick to recover.
   @health_check_ms 5_000
 
+  # Wait after the engine answers before reading the dial ledger: the
+  # dialer declares its schema during boot, and a fresh engine must not
+  # be stopped by the sweep on its way up.
+  @sweep_delay_ms 5_000
+
   def config, do: Application.get_env(:highwire, :ssb, [])
 
   def enabled?, do: Keyword.get(config(), :enabled, false)
@@ -687,6 +692,7 @@ defmodule HighWire.SSB.Sidecar do
             Logger.info("sidecar: erlbutt ready on 127.0.0.1:#{st.listen_port}")
             park_dialer()
             if st.engine_node, do: connect_engine(st.engine_node)
+            schedule_hopeless_sweep(st)
             %{st | status: :ready, attempts: 0}
 
           # Logged by the spawn's -eval: net_kernel refused to start in
@@ -791,6 +797,16 @@ defmodule HighWire.SSB.Sidecar do
       _ = Import.cleanup_staged()
       {:noreply, %{state | status: :import_failed, import_pid: nil, import: fail(state, error)}}
     end
+  end
+
+  # The engine is up with a node we can reach. Read the dial ledger now
+  # and drop addresses that never completed a handshake. The work runs
+  # in its own process: applying the change stops and restarts this
+  # sidecar, so this process must not wait on it.
+  def handle_info(:sweep_hopeless, %{status: :ready, spawn: true, engine_node: node} = state)
+      when is_atom(node) and node != nil do
+    spawn(fn -> sweep_hopeless(node) end)
+    {:noreply, state}
   end
 
   def handle_info(_other, state), do: {:noreply, state}
@@ -980,6 +996,42 @@ defmodule HighWire.SSB.Sidecar do
 
   @doc false
   def dialer_parked_path, do: Path.join(HighWire.home_dir(), ".dialer-parked")
+
+  # The one automatic suppression: when the engine comes up, take
+  # addresses that failed every dial out of the rotation. Only a running
+  # engine that HighWire owns has a node to ask; an attached engine, an
+  # engine with no distribution, or one whose store has no ledger yet
+  # leaves the book alone.
+  defp schedule_hopeless_sweep(%{spawn: true, engine_node: node})
+       when is_atom(node) and node != nil do
+    Process.send_after(self(), :sweep_hopeless, @sweep_delay_ms)
+  end
+
+  defp schedule_hopeless_sweep(_state), do: :ok
+
+  defp sweep_hopeless(engine_node) do
+    with rows when is_list(rows) <- ledger_rows(engine_node),
+         [_ | _] = addrs <- ConnSuppress.hopeless_from_ledger(ConnSuppress.book_peers(), rows) do
+      case apply_conn_suppression(addrs) do
+        {:ok, changed, _backup} ->
+          Logger.info(
+            "sidecar: suppressed #{changed} peer address(es) that never completed a handshake"
+          )
+
+        other ->
+          Logger.warning("sidecar: automatic suppression failed: #{inspect(other)}")
+      end
+    end
+  end
+
+  defp ledger_rows(engine_node) do
+    case :erpc.call(engine_node, :ssb_store, :q, [ConnSuppress.ledger_sql()], 5_000) do
+      rows when is_list(rows) -> rows
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
 
   defp retry(state, level \\ :info) do
     attempts = state.attempts + 1

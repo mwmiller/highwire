@@ -26,13 +26,19 @@ defmodule HighWire.SSB.ConnSuppress do
       couple of consecutive failures and no handshake ever recorded.
 
   A loopback or private address may be a deliberate LAN peer somewhere
-  else, so the classification is a preview the user confirms, never
+  else, so that classification is a preview the user confirms, never
   something applied on its own.
+
+  One case is applied on its own: when the engine comes up,
+  `HighWire.SSB.Sidecar` reads the dial ledger (`peer_dial_try` in
+  `store.db`) and suppresses every address that has failed six or more
+  dials with no handshake ever recorded.
   """
 
   @file_name "conn.json"
 
   @no_reply_min_attempts 2
+  @forget_after_failures 6
 
   @doc "The engine's address book."
   @spec path() :: Path.t()
@@ -111,6 +117,34 @@ defmodule HighWire.SSB.ConnSuppress do
   end
 
   def classify(_known_peers, _peer_meta), do: {[], %{}}
+
+  @doc """
+  The SQL that selects addresses from the dial ledger that failed six or
+  more dials with no handshake ever recorded (`last_ok` is 0).
+  """
+  @spec ledger_sql() :: String.t()
+  def ledger_sql do
+    "SELECT addr FROM peer_dial_try" <>
+      " WHERE attempts >= #{@forget_after_failures} AND last_ok <= 0"
+  end
+
+  @doc """
+  Intersect the address book with the addresses `ledger_sql/0` returned.
+  Returns the addresses to suppress: still `autoconnect` in the book and
+  named by a ledger row.
+  """
+  @spec hopeless_from_ledger(list(), list()) :: list(String.t())
+  def hopeless_from_ledger(known_peers, rows) when is_list(known_peers) and is_list(rows) do
+    hopeless = for [addr] <- rows, is_binary(addr), into: MapSet.new(), do: addr
+
+    known_peers
+    |> Enum.filter(&(&1["autoconnect"] != false))
+    |> Enum.map(&address_of/1)
+    |> Enum.filter(&MapSet.member?(hopeless, &1))
+    |> Enum.uniq()
+  end
+
+  def hopeless_from_ledger(_known_peers, _rows), do: []
 
   @doc """
   Flip `autoconnect` to `false` for `addrs` in `conn.json`, keeping a

@@ -1143,7 +1143,9 @@ defmodule HighWireWeb.NetworkLive do
                   private announce addresses, <code class="text-faint">.onion</code>,
                   IPv6 literals, wrong ports, and any address the dialer has
                   failed repeatedly with no handshake on record. An address that
-                  has ever answered is never listed. Each is marked
+                  has ever answered is never listed. When the service starts,
+                  HighWire also suppresses addresses with six or more failed dials
+                  and no handshake on record. Each is marked
                   <code class="text-faint">autoconnect: false</code>
                   in <code class="text-faint">conn.json</code>, which survives
                   re-announcement; applying it restarts the service to take effect.
