@@ -207,36 +207,36 @@ defmodule HighWireWeb.PostLive do
     relationships = relationships(payload, root, replies)
 
     socket
-      |> assign(
-        raw_key: raw_key,
-        status: status,
-        root: root,
-        replies: replies,
-        not_found: not_found,
-        # A picked reply that is no longer in the thread has nothing left
-        # to answer, so the composer goes back to the thread root.
-        reply_key: live_reply_key(socket.assigns.reply_key, replies),
-        # Which message of this thread the path named, so the anchor that
-        # carries the landing hook is rendered on it and nowhere else.
-        focus_key: post && post.focus,
-        # Same accumulate as handle_info — snapshot payloads evict the same
-        # way broadcasts do, and a reload here must not undo a fill-in.
-        profiles:
-          Map.merge(Map.get(socket.assigns, :profiles, %{}), Map.get(payload, :profiles, %{})),
-        like_counts: Map.get(payload, :like_counts, %{}),
-        likes_by: Map.get(payload, :likes_by, %{}),
-        my_likes: Map.get(payload, :my_likes, []),
-        self_id: Map.get(payload, :self_id),
-        relationships: relationships,
-        # Recomputed even for a thread we kept: the signature is built from
-        # the messages on screen, so a new reply in the payload is news and
-        # a broadcast that touches none of them is not.
-        thread_sig: thread_sig(payload, root, replies),
-        blob_rev: Map.get(payload, :blob_rev, 0)
-      )
-      |> request_missing_profiles()
-      |> retry_unfinished_read(retry?)
-      |> want_blobs()
+    |> assign(
+      raw_key: raw_key,
+      status: status,
+      root: root,
+      replies: replies,
+      not_found: not_found,
+      # A picked reply that is no longer in the thread has nothing left
+      # to answer, so the composer goes back to the thread root.
+      reply_key: live_reply_key(socket.assigns.reply_key, replies),
+      # Which message of this thread the path named, so the anchor that
+      # carries the landing hook is rendered on it and nowhere else.
+      focus_key: post && post.focus,
+      # Same accumulate as handle_info — snapshot payloads evict the same
+      # way broadcasts do, and a reload here must not undo a fill-in.
+      profiles:
+        Map.merge(Map.get(socket.assigns, :profiles, %{}), Map.get(payload, :profiles, %{})),
+      like_counts: Map.get(payload, :like_counts, %{}),
+      likes_by: Map.get(payload, :likes_by, %{}),
+      my_likes: Map.get(payload, :my_likes, []),
+      self_id: Map.get(payload, :self_id),
+      relationships: relationships,
+      # Recomputed even for a thread we kept: the signature is built from
+      # the messages on screen, so a new reply in the payload is news and
+      # a broadcast that touches none of them is not.
+      thread_sig: thread_sig(payload, root, replies),
+      blob_rev: Map.get(payload, :blob_rev, 0)
+    )
+    |> request_missing_profiles()
+    |> retry_unfinished_read(retry?)
+    |> want_blobs()
   end
 
   # A thread can sit outside the feed window, so its own body and replies

@@ -1716,8 +1716,7 @@ defmodule HighWireWeb.TimelineLive do
                 <ul class="mt-2 space-y-1">
                   <li>
                     <code class="font-mono text-dim">author:~name</code>
-                    or <code class="font-mono text-dim">from:name</code>
-                    — one person's posts
+                    or <code class="font-mono text-dim">from:name</code> — one person's posts
                   </li>
                   <li>
                     <code class="font-mono text-dim">channel:#tag</code> — one channel

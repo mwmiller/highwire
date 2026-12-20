@@ -81,7 +81,11 @@ defmodule HighWire.BlobIndexTest do
 
     # A row written before HTML had its own kind.
     {:ok, :highwire_blob_index} =
-      :dets.open_file(:highwire_blob_index, file: String.to_charlist(dets_path()), type: :set, keypos: 1)
+      :dets.open_file(:highwire_blob_index,
+        file: String.to_charlist(dets_path()),
+        type: :set,
+        keypos: 1
+      )
 
     :dets.insert(:highwire_blob_index, {hex, ref, :file, byte_size(bytes), 1})
     :dets.sync(:highwire_blob_index)
@@ -94,8 +98,13 @@ defmodule HighWire.BlobIndexTest do
     assert Enum.find(BlobIndex.rows(), &(&1.hex == hex)).kind == :html
 
     stop_index()
+
     {:ok, :highwire_blob_index} =
-      :dets.open_file(:highwire_blob_index, file: String.to_charlist(dets_path()), type: :set, keypos: 1)
+      :dets.open_file(:highwire_blob_index,
+        file: String.to_charlist(dets_path()),
+        type: :set,
+        keypos: 1
+      )
 
     [{^hex, ^ref, kind, _, _}] = :dets.lookup(:highwire_blob_index, hex)
     :dets.close(:highwire_blob_index)

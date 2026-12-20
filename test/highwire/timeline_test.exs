@@ -2117,7 +2117,9 @@ defmodule HighWire.TimelineTest do
     end
 
     test "a linked blob is wanted like an image" do
-      client = start_supervised!(%{id: :link_blob_client, start: {FakeClient, :start_link, [nil]}})
+      client =
+        start_supervised!(%{id: :link_blob_client, start: {FakeClient, :start_link, [nil]}})
+
       ref = Blob.ref("linked")
 
       post =
@@ -2139,7 +2141,9 @@ defmodule HighWire.TimelineTest do
     end
 
     test "a view asks for its own missing blobs without storing a set" do
-      client = start_supervised!(%{id: :view_blob_client, start: {FakeClient, :start_link, [nil]}})
+      client =
+        start_supervised!(%{id: :view_blob_client, start: {FakeClient, :start_link, [nil]}})
+
       ref = Blob.ref("view-wanted")
       st = drain_state(pending: %{}, acc: [], client: client)
 

@@ -76,6 +76,7 @@ defmodule HighWire.MarkdownTest do
 
       assert html =~
                ~s(<a href="/blob/#{hex}?v=4" data-blob-state="loaded">audio:song.mp3</a>)
+
       refute html =~ "<img"
     end
 
