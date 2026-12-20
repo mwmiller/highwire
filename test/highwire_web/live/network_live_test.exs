@@ -1057,9 +1057,11 @@ defmodule HighWireWeb.NetworkLiveTest do
       newest = "net:new.example:8008~shs:@new.ed25519"
       older = "net:old.example:8008~shs:@old.ed25519"
 
+      # Ten hours back keeps the rounded opacity well away from a
+      # rounding boundary, so a slow render cannot flip the last digit.
       meta = %{
         newest => %{"last_activity_at" => now},
-        older => %{"last_connected_at" => now - :timer.hours(12)}
+        older => %{"last_connected_at" => now - :timer.hours(10)}
       }
 
       html = render_with_report(HighWire.PeersMeta.seed_report(meta), %{peer_meta: meta})
@@ -1067,10 +1069,10 @@ defmodule HighWireWeb.NetworkLiveTest do
       assert html =~ "reached · 2"
       assert html =~ ~s(key="ok-#{newest}")
       assert html =~ ~s(key="ok-#{older}")
-      # Fresh reach is full ink, half a day back is not: the clock in the
+      # Fresh reach is full ink, hours back is not: the clock in the
       # cache is what the ring reads, so the two do not draw alike.
       assert html =~ ~s(opacity="1.0")
-      assert html =~ ~s(opacity="0.68")
+      assert html =~ ~s(opacity="0.73")
     end
   end
 
