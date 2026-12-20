@@ -19,6 +19,7 @@ defmodule HighWireWeb.PostLive do
   alias HighWire.Blob
   alias HighWire.Drafts
   alias HighWire.Markdown
+  alias HighWire.SSB.Profile
   alias HighWire.SSB.Relations
   alias HighWire.Timeline
   alias HighWireWeb.Components.Avatar
@@ -220,9 +221,14 @@ defmodule HighWireWeb.PostLive do
       # carries the landing hook is rendered on it and nowhere else.
       focus_key: post && post.focus,
       # Same accumulate as handle_info — snapshot payloads evict the same
-      # way broadcasts do, and a reload here must not undo a fill-in.
+      # way broadcasts do, and a reload here must not undo a fill-in. The
+      # disk read model seeds the ids this thread shows, so a page opened
+      # straight after a restart draws names before the engine answers.
       profiles:
-        Map.merge(Map.get(socket.assigns, :profiles, %{}), Map.get(payload, :profiles, %{})),
+        rendered_ids(%{root: root, replies: replies}, Map.get(payload, :likes_by, %{}))
+        |> Profile.payload_profiles()
+        |> Map.merge(Map.get(payload, :profiles, %{}))
+        |> Map.merge(Map.get(socket.assigns, :profiles, %{})),
       like_counts: Map.get(payload, :like_counts, %{}),
       likes_by: Map.get(payload, :likes_by, %{}),
       my_likes: Map.get(payload, :my_likes, []),

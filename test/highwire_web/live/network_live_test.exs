@@ -171,7 +171,7 @@ defmodule HighWireWeb.NetworkLiveTest do
       assert html =~ ~s(name="invite")
       assert html =~ "host:port:@key.ed25519~seed"
       assert html =~ ~s(phx-submit="redeem-invite")
-      assert html =~ "Join pub"
+      assert html =~ "Join a pub"
     end
 
     test "an empty field answers with a prompt rather than an error", %{conn: conn} do

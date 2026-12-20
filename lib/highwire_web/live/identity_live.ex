@@ -579,7 +579,7 @@ defmodule HighWireWeb.IdentityLive do
               <div :if={exporting?(@exported, row["id"])} class="mt-3">
                 <div class="flex items-center justify-between">
                   <p class="text-xs text-dim">
-                    The ssb-keys secret file. Keep it as safe as it keeps you.
+                    Your ssb-keys secret file. Keep it safe.
                   </p>
                   <button type="button" class="btn" phx-click="export-close">Close</button>
                 </div>

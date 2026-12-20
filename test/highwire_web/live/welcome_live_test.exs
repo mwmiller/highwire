@@ -67,7 +67,7 @@ defmodule HighWireWeb.WelcomeLiveTest do
       assert html =~ ~s(id="invite-code")
       assert html =~ ~s(phx-submit="join-pub")
       assert html =~ "host:port:@key.ed25519~seed"
-      assert html =~ "Join pub"
+      assert html =~ "Join a pub"
       assert html =~ "Skip for now"
       assert html =~ "I have a peer address instead"
     end

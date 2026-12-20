@@ -2281,7 +2281,7 @@ defmodule HighWireWeb.TimelineLive do
           hidden
           class="mt-1 text-xs text-accent hover:underline"
         >
-          {if @expanded?, do: "show less", else: "show more"}
+          {if @expanded?, do: "Show fewer", else: "Show more"}
         </button>
 
         <div class="mt-1.5 flex items-center gap-4 text-xs text-dim">
@@ -2449,7 +2449,7 @@ defmodule HighWireWeb.TimelineLive do
               phx-value-key={@row.msg["key"]}
               class="text-accent hover:underline"
             >
-              show less
+              Show fewer
             </button>
           </span>
           <span :if={Map.get(@row, :replies, 0) > 0} class="ml-1 text-xs text-dim">
@@ -2533,7 +2533,7 @@ defmodule HighWireWeb.TimelineLive do
           phx-value-key={@row.msg["key"]}
           class="not-italic text-accent hover:underline"
         >
-          show less
+          Show fewer
         </button>
       </p>
       <span class="ml-auto not-italic text-xs text-faint"><.age ts={ts(@row.msg)} /></span>
@@ -2785,15 +2785,14 @@ defmodule HighWireWeb.TimelineLive do
   end
 
   # A full result list is the newest the index kept, not everything
-  # there is, and the count should not pretend otherwise.
+  # there is, so it says so without a figure; a shorter list is counted
+  # in words like every other quantity.
   defp search_count(hits) do
     count = length(hits)
     max = SearchIndex.max_hits()
 
     if count >= max do
-      # The cap is the number the reader can act on, so it is said as a
-      # figure rather than rounded into words.
-      "Newest #{max} matches"
+      "The newest matches"
     else
       CountWords.phrase(count, "match", "matches")
     end

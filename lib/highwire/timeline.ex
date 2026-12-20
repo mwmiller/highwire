@@ -4474,7 +4474,18 @@ defmodule HighWire.Timeline do
     missing = Enum.reject(ids, &Map.has_key?(known, &1))
     # The engine's name for a feed may be someone else's label for it; the
     # payload carries images, and the read model supplies the names.
-    base = known |> Map.take(ids) |> Profile.with_names()
+    #
+    # The read model is also on disk: seed the payload from it before the
+    # engine answers anything, so the first paint carries the names and
+    # pictures the last session resolved instead of short ids and tiles.
+    # The engine's answer for an id stands over the seed even when its
+    # image is nil, so a removed picture is not put back.
+    base =
+      ids
+      |> Profile.payload_profiles()
+      |> Map.merge(Map.take(known, ids))
+      |> Profile.with_names()
+
     post_refs = post_blob_refs(acc)
 
     payload = %{
@@ -5813,10 +5824,10 @@ defmodule HighWire.Timeline do
   # The phrase has to stand on its own wherever it lands: beside the
   # hearts under a post, and as a caption in the thread rail, where no
   # sentence surrounds it for a verb to belong to. So it stays a count,
-  # and a single reply reads "one reply" — "a reply" is a fragment where
+  # and a single reply reads "single reply" — "a reply" is a fragment where
   # the reader is looking for a figure.
   @doc false
-  def reply_summary(1), do: "one reply"
+  def reply_summary(1), do: "single reply"
 
   def reply_summary(count) when is_integer(count),
     do: CountWords.phrase(count, "reply", "replies")

@@ -6,8 +6,9 @@ defmodule HighWire.CountWords do
   the exact figure is not what they came for — they want to know whether
   a thing is small, busy or vast. These are the words people reach for
   when they do not have the figure to hand: a few, several, a dozen, a
-  score, dozens, hundreds, thousands, millions. Each band is coarse on
-  purpose; two counts that read the same are, for reading, the same.
+  couple dozen, dozens, hundreds, thousands, millions. Each band is
+  coarse on purpose; two counts that read the same are, for reading, the
+  same.
 
   Precision is not banned, it is just not the default. A figure stays
   a figure where the number is the thing itself — bytes on disk,
@@ -23,7 +24,7 @@ defmodule HighWire.CountWords do
 
   @doc """
   The quantity in words, without a noun: `"no"`, `"a"`, `"a few"`,
-  `"several"`, `"a dozen"`, `"about a dozen"`, `"a score of"`, `"dozens of"`,
+  `"several"`, `"a dozen"`, `"about a dozen"`, `"a couple dozen"`, `"dozens of"`,
   `"hundreds of"`, `"thousands of"`, `"tens of thousands of"`,
   `"hundreds of thousands of"`, `"millions of"`, `"billions of"`.
 
@@ -46,7 +47,7 @@ defmodule HighWire.CountWords do
   # Exactly a dozen needs no hedge; the band above it is the guess.
   def words(12), do: "a dozen"
   def words(count) when count <= 19, do: "about a dozen"
-  def words(count) when count <= 29, do: "a score of"
+  def words(count) when count <= 29, do: "a couple dozen"
   def words(count) when count <= 199, do: "dozens of"
   def words(count) when count <= 999, do: "hundreds of"
   def words(count) when count <= 9_999, do: "thousands of"
@@ -58,7 +59,7 @@ defmodule HighWire.CountWords do
   @doc """
   The quantity with `more` after it, for a sentence that carries on:
   `"one more"`, `"a few more"`, `"several more"`, `"a dozen
-  more"`, `"about a dozen more"`, `"a score more"`, `"dozens more"`,
+  more"`, `"about a dozen more"`, `"a couple dozen more"`, `"dozens more"`,
   `"hundreds more"`.
 
   `words/1` answers how many, and its noun follows; this answers how many

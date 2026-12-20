@@ -630,7 +630,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # One row: the unfollow, how many answered it, and the answer's words.
       assert length(Regex.scan(~r/id="row-/, feed)) == 1
       assert feed =~ "unfollowed"
-      assert feed =~ "one reply"
+      assert feed =~ "single reply"
       assert feed =~ "that seems harsh"
     end
 
@@ -684,7 +684,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       html = render_click(view, "view", %{"v" => "participating"})
       assert html =~ "unfollowed"
-      assert html =~ "one reply"
+      assert html =~ "single reply"
       assert html =~ "that seems harsh"
     end
 
@@ -735,7 +735,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       html = render_click(view, "view", %{"v" => "mentions"})
       assert html =~ "unfollowed"
-      assert html =~ "one reply"
+      assert html =~ "single reply"
       assert html =~ "you too"
     end
 
@@ -1033,14 +1033,14 @@ defmodule HighWireWeb.TimelineLiveTest do
       assert html =~ "line-clamp-4"
       assert html =~ "data-clamp-toggle"
       assert html =~ ~s(phx-value-key="%long-post.sha256")
-      assert html =~ "show more"
+      assert html =~ "Show more"
 
       html = render_click(view, "expand", %{"key" => "%long-post.sha256"})
 
       # Expanded: the clamp is gone and the toggle now offers to collapse.
       refute html =~ "line-clamp-4"
       assert html =~ ~s(data-expanded="true")
-      assert html =~ "show less"
+      assert html =~ "Show fewer"
     end
 
     test "pub, room alias and post-edit rows read as sentences, not protocol types", %{conn: conn} do
@@ -1124,7 +1124,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       refute html =~ "movieclub new"
       refute html =~ "movieclub review"
       refute html =~ "+2 more"
-      refute html =~ "show less"
+      refute html =~ "Show fewer"
     end
 
     test "rendered rows ask Timeline to profile authors no payload carried", %{conn: conn} do
@@ -1615,7 +1615,8 @@ defmodule HighWireWeb.TimelineLiveTest do
       end
 
     send(view.pid, {:search_results, "needle", hits})
-    assert render(view) =~ "Newest 200 matches"
+    assert render(view) =~ "The newest matches"
+    refute render(view) =~ "200 matches"
   end
 
   test "search reaches a nested reply through its thread's row", %{conn: conn} do

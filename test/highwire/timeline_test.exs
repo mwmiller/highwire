@@ -1807,6 +1807,41 @@ defmodule HighWire.TimelineTest do
       assert Profile.get(id) == %{name: "Trusted", image: "&new=.sha256", description: nil}
     end
 
+    test "the first payload takes cached names from disk before the engine answers" do
+      id = "@b-disk-#{:erlang.unique_integer([:positive])}=.ed25519"
+      :ok = Profile.put_about(id, %{"name" => "From disk"})
+      post = msg(id, "%disk=.sha256", 9_000, %{"type" => "post", "text" => "hello"})
+
+      st =
+        drain_state(
+          acc: [post],
+          pending: %{123 => "@me.ed25519"},
+          messages: payload(%{})
+        )
+
+      {:noreply, st} = Timeline.handle_info({Client, 123, :done}, st)
+
+      assert st.messages.profiles[id] == %{name: "From disk", image: nil}
+    end
+
+    test "an engine answer with no picture clears the cached one" do
+      id = "@b-disk-img-#{:erlang.unique_integer([:positive])}=.ed25519"
+      :ok = Profile.put_about(id, %{"name" => "From disk"})
+      Profile.put_all(%{id => %{image: "&cached=.sha256"}})
+      post = msg(id, "%disk-img=.sha256", 9_000, %{"type" => "post", "text" => "hello"})
+
+      st =
+        drain_state(
+          acc: [post],
+          pending: %{123 => "@me.ed25519"},
+          messages: payload(%{id => %{name: nil, image: nil}})
+        )
+
+      {:noreply, st} = Timeline.handle_info({Client, 123, :done}, st)
+
+      assert st.messages.profiles[id] == %{name: "From disk", image: nil}
+    end
+
     test "a failed about pass keeps whatever arrived" do
       st = drain_state(about_ref: :about_ref, about_ids: MapSet.new(["@b=.ed25519"]))
 
@@ -3251,11 +3286,11 @@ defmodule HighWire.TimelineTest do
 
     test "a big thread is counted the way people count" do
       assert Timeline.reply_summary(0) == "no replies"
-      assert Timeline.reply_summary(1) == "one reply"
+      assert Timeline.reply_summary(1) == "single reply"
       assert Timeline.reply_summary(3) == "a few replies"
       assert Timeline.reply_summary(9) == "several replies"
       assert Timeline.reply_summary(12) == "a dozen replies"
-      assert Timeline.reply_summary(20) == "a score of replies"
+      assert Timeline.reply_summary(20) == "a couple dozen replies"
 
       for count <- [99, 100, 101] do
         assert Timeline.reply_summary(count) == "dozens of replies"

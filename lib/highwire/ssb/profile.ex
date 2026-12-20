@@ -359,6 +359,18 @@ defmodule HighWire.SSB.Profile do
   end
 
   @doc """
+  Presentations for the given ids in the payload's own shape —
+  `%{name, image}` — from the disk read model, for a first paint before
+  the engine answers anything.
+  """
+  @spec payload_profiles([binary()]) :: profiles()
+  def payload_profiles(ids) when is_list(ids) do
+    ids
+    |> take()
+    |> Map.new(fn {id, p} -> {id, %{name: p[:name], image: p[:image]}} end)
+  end
+
+  @doc """
   Lay the read model's names over a payload's `%{id => %{name, image}}`
   map, keeping each entry's image. The payload's name is replaced, not
   trusted: it speaks for the engine's resolution, which may be a third

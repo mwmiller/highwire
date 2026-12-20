@@ -171,7 +171,7 @@ defmodule HighWireWeb.WelcomeLive do
                 />
               </div>
               <button type="submit" class="btn btn-primary" disabled={@redeeming}>
-                {if @redeeming, do: "Joining…", else: "Join pub"}
+                {if @redeeming, do: "Joining…", else: "Join a pub"}
               </button>
             </form>
 

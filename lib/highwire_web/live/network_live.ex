@@ -741,7 +741,7 @@ defmodule HighWireWeb.NetworkLive do
                 />
               </div>
               <button type="submit" class="btn btn-primary" disabled={@redeeming}>
-                {if @redeeming, do: "Joining…", else: "Join pub"}
+                {if @redeeming, do: "Joining…", else: "Join a pub"}
               </button>
             </form>
 
@@ -1487,7 +1487,7 @@ defmodule HighWireWeb.NetworkLive do
 
   defp dial_error({:exit, reason}), do: inspect(reason)
   defp dial_error(:timeout), do: "Connection timed out."
-  defp dial_error(:no_secret), do: "no account secret found."
+  defp dial_error(:no_secret), do: "No account secret found."
   defp dial_error(reason), do: inspect(reason)
 
   # Wording for a redemption outcome. The welcome page shows the same

@@ -14,7 +14,7 @@ defmodule HighWire.CountWordsTest do
       assert CountWords.words(9) == "several"
       assert CountWords.words(12) == "a dozen"
       assert CountWords.words(13) == "about a dozen"
-      assert CountWords.words(20) == "a score of"
+      assert CountWords.words(20) == "a couple dozen"
       assert CountWords.words(30) == "dozens of"
     end
 
@@ -40,7 +40,7 @@ defmodule HighWire.CountWordsTest do
       assert CountWords.more(7) == "several more"
       assert CountWords.more(12) == "a dozen more"
       assert CountWords.more(13) == "about a dozen more"
-      assert CountWords.more(25) == "a score more"
+      assert CountWords.more(25) == "a couple dozen more"
       assert CountWords.more(59) == "dozens more"
       assert CountWords.more(400) == "hundreds more"
       assert CountWords.more(5_000) == "thousands more"
