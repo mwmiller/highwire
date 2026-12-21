@@ -74,6 +74,9 @@ defmodule HighWire.SSB.FeedAudit do
   # The engine may park a `{sync: true}` sentinel in front of a live
   # stream; it carries no message. A stream that goes quiet is read as
   # whatever arrived, which is what the timeout is for.
+  #
+  # With `reverse: true`, frames arrive newest first, and prepending
+  # each one leaves the list oldest first for `judge/1`.
   defp drain(ref, seqs) do
     receive do
       {Client, ^ref, {:item, %{"sync" => true}}} -> {:ok, seqs}
@@ -95,7 +98,7 @@ defmodule HighWire.SSB.FeedAudit do
   defp judge([]), do: {:error, :no_messages}
 
   defp judge(seqs) do
-    seqs = seqs |> Enum.reject(&is_nil/1) |> Enum.reverse()
+    seqs = Enum.reject(seqs, &is_nil/1)
 
     {fault, last} =
       Enum.reduce(seqs, {nil, nil}, fn

@@ -32,9 +32,11 @@ defmodule HighWire.SSB.FeedAuditTest do
     assert {:error, :no_identity} = FeedAudit.check(self(), nil)
   end
 
-  # The engine's frames stand in: one per message, then done.
+  # The engine's frames stand in: a `reverse: true` stream answers
+  # newest first, one message per frame, then done.
   defp fake(seqs) do
-    start_supervised!({__MODULE__.FakeStream, Enum.map(seqs, &%{"sequence" => &1})})
+    items = seqs |> Enum.reverse() |> Enum.map(&%{"sequence" => &1})
+    start_supervised!({__MODULE__.FakeStream, items})
   end
 
   defmodule FakeStream do
