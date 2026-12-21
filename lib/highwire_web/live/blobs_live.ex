@@ -1075,7 +1075,7 @@ defmodule HighWireWeb.BlobsLive do
                 <span class="sr-only">{tile_title(blob)} — open the bytes</span>
                 <span
                   aria-hidden="true"
-                  class="absolute bottom-1 right-1 rounded bg-app/90 px-1 text-[10px] normal-case tracking-normal text-paper"
+                  class="absolute bottom-1 right-1 rounded bg-app px-1 text-[10px] normal-case tracking-normal text-paper"
                 >
                   {size(blob.size)}
                 </span>

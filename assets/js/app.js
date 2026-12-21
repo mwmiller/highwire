@@ -244,12 +244,33 @@ function resolveTheme(mode) {
   return mode
 }
 
+// The missing-blob placeholder is an SVG served as an <img>: it cannot read
+// the page theme, so a cookie carries it to the server. Blob images are
+// re-requested on a change so placeholders repaint in the new theme; real
+// blobs are cached immutably and cost no network.
+function setThemeCookie(theme) {
+  try {
+    document.cookie = "theme=" + theme + "; path=/; max-age=31536000; SameSite=Lax"
+  } catch (_) {}
+}
+
+function reloadBlobImages() {
+  document.querySelectorAll('img[src*="/blob/"]').forEach((img) => {
+    const src = img.getAttribute("src")
+    if (src) img.src = src
+  })
+}
+
 function applyPref(key, value) {
   const root = document.documentElement
   switch (key) {
-    case "theme":
-      root.dataset.theme = resolveTheme(value)
+    case "theme": {
+      const theme = resolveTheme(value)
+      root.dataset.theme = theme
+      setThemeCookie(theme)
+      reloadBlobImages()
       break
+    }
     case "font-size":
       root.style.fontSize = value
       break
@@ -1593,9 +1614,14 @@ let liveSocket = new LiveSocket("/live", Socket, {
   }
 })
 
-// Show progress bar on live navigation and form submits
-topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
-window.addEventListener("phx:page-loading-start", info => topbar.show())
+// Show progress bar on live navigation and form submits. The bar reads the
+// theme's accent at each start, so it follows a theme change in place.
+const accentColor = () =>
+  getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#5a9bd4"
+window.addEventListener("phx:page-loading-start", info => {
+  topbar.config({barColors: {0: accentColor()}, shadowColor: "rgba(0, 0, 0, .3)"})
+  topbar.show()
+})
 window.addEventListener("phx:page-loading-stop", info => topbar.hide())
 
 // connect if there are any LiveViews on the page

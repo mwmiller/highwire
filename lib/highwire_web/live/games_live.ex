@@ -521,7 +521,7 @@ defmodule HighWireWeb.GamesLive do
           </svg>
         </span>
       </summary>
-      <div class="absolute left-0 top-full z-20 mt-1 w-40 rounded border border-edge bg-panel py-1 shadow-lg shadow-black/30">
+      <div class="absolute left-0 top-full z-20 mt-1 w-40 rounded border border-edge bg-panel py-1 shadow-lg">
         <button
           :for={{label, value} <- @options}
           phx-click={
@@ -624,7 +624,7 @@ defmodule HighWireWeb.GamesLive do
           <path d="M2 4l3 3 3-3" />
         </svg>
       </summary>
-      <div class="absolute right-0 top-full z-20 mt-1 w-44 rounded border border-edge bg-panel py-1 shadow-lg shadow-black/30">
+      <div class="absolute right-0 top-full z-20 mt-1 w-44 rounded border border-edge bg-panel py-1 shadow-lg">
         <button
           phx-click="invitee"
           phx-value-to=""
@@ -791,7 +791,7 @@ defmodule HighWireWeb.GamesLive do
     ~H"""
     <div class={[
       "rounded border bg-panel p-3 transition hover:border-focus",
-      if(@game.yours?, do: "border-accent/60", else: "border-edge")
+      if(@game.yours?, do: "border-accent", else: "border-edge")
     ]}>
       <div
         role="link"
@@ -869,7 +869,7 @@ defmodule HighWireWeb.GamesLive do
            no reason to trust. --%>
       <p
         :if={reasons(@game) != []}
-        class="mt-1 text-[10px] leading-relaxed text-accent/80"
+        class="mt-1 text-[10px] leading-relaxed text-accent"
       >
         {Enum.join(reasons(@game), " · ")}
       </p>

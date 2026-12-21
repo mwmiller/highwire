@@ -104,7 +104,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "you",
       glyph: "•",
       title: "This is you",
-      class: "text-faint/50"
+      class: "text-faint"
     }
 
   defp mark(standing) when is_map(standing) do
@@ -142,7 +142,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "you follow each other",
       glyph: "⇄",
       title: "You follow each other",
-      class: "text-accent/60"
+      class: "text-accent"
     }
 
   defp fan,
@@ -150,7 +150,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "you follow them",
       glyph: "★",
       title: "You follow them; they do not follow you",
-      class: "text-info/60"
+      class: "text-info"
     }
 
   defp follower,
@@ -158,7 +158,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "they follow you",
       glyph: "←",
       title: "They follow you; you do not follow them",
-      class: "text-ok/60"
+      class: "text-ok"
     }
 
   defp stranger,
@@ -166,7 +166,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "no connection",
       glyph: "○",
       title: "No connection either way",
-      class: "text-faint/50"
+      class: "text-faint"
     }
 
   defp blocked,
@@ -174,7 +174,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "you block them",
       glyph: "⊘",
       title: "You block them",
-      class: "text-bad/60"
+      class: "text-bad"
     }
 
   defp blocks_you,
@@ -182,7 +182,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "they block you",
       glyph: "!",
       title: "They block you",
-      class: "text-warn/60"
+      class: "text-warn"
     }
 
   defp both_blocked,
@@ -190,7 +190,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "blocked both ways",
       glyph: "✕",
       title: "Blocked both ways: you block them and they block you",
-      class: "text-bad/70"
+      class: "text-bad"
     }
 
   # The nine arrangements of a follow with a block. Their hover names the
@@ -200,7 +200,7 @@ defmodule HighWireWeb.Components.Relationship do
       meaning: "it's complicated",
       glyph: "‽",
       title: "It's complicated: " <> edges(standing),
-      class: "text-warn/70"
+      class: "text-warn"
     }
   end
 

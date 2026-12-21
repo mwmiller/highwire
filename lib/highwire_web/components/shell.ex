@@ -52,7 +52,7 @@ defmodule HighWireWeb.Components.Shell do
           <button
             type="button"
             data-update-install
-            class="hidden rounded-md border border-accent px-3 py-1.5 text-xs font-semibold text-accent transition hover:bg-accent hover:text-paper disabled:opacity-60"
+            class="hidden rounded-md border border-accent px-3 py-1.5 text-xs font-semibold text-accent transition hover:bg-accent hover:text-panel disabled:opacity-60"
           >
             Install and restart
           </button>

@@ -52,6 +52,10 @@ defmodule HighWireWeb.DashboardTheme do
                 : "dark"
               : mode
 
+          // Keeps the server-side placeholder SVGs on the same theme.
+          document.cookie =
+            "theme=" + root.dataset.theme + "; path=/; max-age=31536000; SameSite=Lax"
+
           var fontSize = localStorage.getItem("font-size")
           if (fontSize) root.style.fontSize = fontSize
 
@@ -102,10 +106,11 @@ defmodule HighWireWeb.DashboardTheme do
         --bad-text: #b91c1c;
       }
 
-      /* The dashboard's own body rule names its bundled font, so the app's
-         stack goes on the root — where the stored preference also lands —
-         and the body inherits it. */
+      /* The dashboard paints a blue page background (a root colour and a body
+         gradient) and names its bundled font on the body. The app's colours,
+         flat app surface and font stack replace all three here. */
       html {
+        background-color: var(--bg-app);
         font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
           "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif,
           "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
@@ -113,6 +118,7 @@ defmodule HighWireWeb.DashboardTheme do
 
       body {
         background-color: var(--bg-app);
+        background-image: none;
         color: var(--text);
         font-family: inherit;
       }

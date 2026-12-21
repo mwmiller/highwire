@@ -90,14 +90,20 @@ defmodule HighWireWeb.BlobControllerTest do
     assert media_type(conn) == "image/svg+xml"
     body = response(conn, 200)
     # the missing-blob glyph carries a dashed frame and follows the
-    # color scheme; Excon identicons carry neither
-    assert body =~ "prefers-color-scheme"
+    # stored theme cookie (dark when unset); Excon identicons carry neither
     assert body =~ "stroke-dasharray"
+    assert body =~ "#212429"
+    refute body =~ "prefers-color-scheme"
     # the placeholder waits on bytes that have not arrived, so its window
     # is short — the real blob takes over the URL as soon as it lands
-    assert get_resp_header(conn, "cache-control") == ["public, max-age=60"]
+    assert get_resp_header(conn, "cache-control") == ["private, no-cache"]
     refute File.exists?(cache)
     refute File.exists?(gen)
+
+    # the stored light theme gets the light variant
+    light = get(build_conn() |> put_req_header("cookie", "theme=light"), "/blob/#{hex}")
+    assert response(light, 200) =~ "#e4e4e7"
+    refute response(light, 200) =~ "#212429"
 
     # static bytes: the next request answers identically
     conn = get(build_conn(), "/blob/#{hex}")
@@ -114,7 +120,7 @@ defmodule HighWireWeb.BlobControllerTest do
 
     conn = get(conn, "/blob/#{hex}")
 
-    assert response(conn, 200) =~ "prefers-color-scheme"
+    assert response(conn, 200) =~ "stroke-dasharray"
     refute File.exists?(gen)
   end
 

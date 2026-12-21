@@ -623,7 +623,7 @@ defmodule HighWireWeb.GameLive do
       class={[
         "truncate rounded px-1.5 py-0.5 text-left font-mono text-[11px] transition",
         if(@step.ply == @current,
-          do: "bg-accent text-paper",
+          do: "bg-accent text-panel",
           else: "text-dim hover:bg-raised hover:text-paper"
         )
       ]}
@@ -660,7 +660,7 @@ defmodule HighWireWeb.GameLive do
           class={[
             "grid h-7 w-8 place-items-center border-x border-edge text-xs transition",
             if(@playing?,
-              do: "bg-accent/20 text-accent hover:bg-accent/30",
+              do: "bg-active text-paper",
               else: "text-muted hover:bg-raised hover:text-paper"
             )
           ]}
@@ -683,7 +683,6 @@ defmodule HighWireWeb.GameLive do
           value={@at || @last}
           aria-label="Position in the game"
           class="w-full cursor-pointer accent-accent"
-          style="accent-color: var(--accent)"
         />
       </form>
 
@@ -695,7 +694,7 @@ defmodule HighWireWeb.GameLive do
         :if={@at != nil}
         phx-click="replay"
         phx-value-to="live"
-        class="shrink-0 rounded border border-accent/40 px-2 py-0.5 text-[10px] uppercase tracking-wide text-accent transition hover:bg-accent/15"
+        class="shrink-0 rounded border border-accent px-2 py-0.5 text-[10px] uppercase tracking-wide text-accent transition hover:bg-raised"
       >
         {if @status == :playing, do: "back to live", else: "latest"}
       </button>
@@ -726,7 +725,7 @@ defmodule HighWireWeb.GameLive do
       class={[
         "grid h-7 w-7 place-items-center border-r border-edge text-xs transition last:border-r-0",
         if(@off,
-          do: "cursor-default text-faint/40",
+          do: "cursor-default text-faint",
           else: "text-muted hover:bg-raised hover:text-paper"
         )
       ]}
@@ -1131,7 +1130,7 @@ defmodule HighWireWeb.GameLive do
               <button
                 :if={turn_ready?(@game, @dice, @points)}
                 phx-click="play_turn"
-                class="rounded border border-accent/40 px-2 py-1 text-accent transition hover:bg-accent/15"
+                class="rounded border border-accent px-2 py-1 text-accent transition hover:bg-raised"
               >
                 play the turn
               </button>

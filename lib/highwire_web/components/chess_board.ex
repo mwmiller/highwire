@@ -85,7 +85,7 @@ defmodule HighWireWeb.Components.ChessBoard do
     >
       <%!-- The squares the move being looked at touched, so replaying a
            game shows where the piece came from. --%>
-      <span :if={@last} class="absolute inset-0 bg-accent/20" />
+      <span :if={@last} class="absolute inset-0 bg-accent opacity-20" />
 
       <%!-- A piece renders as its cburnett SVG, sized as a share of the
            square and vertically centred. The white set carries its own black

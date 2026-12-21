@@ -1698,7 +1698,7 @@ defmodule HighWireWeb.TimelineLive do
                 phx-hook="FeedSearch"
                 placeholder="Search"
                 aria-label="Search posts"
-                class="h-9 w-full rounded-full border border-gray-300 bg-white px-3 text-sm shadow-sm transition focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder-gray-400"
+                class="h-9 w-full rounded-full border border-edge bg-input px-3 text-sm text-paper transition placeholder:text-dim focus:border-focus focus:outline-none focus:ring-2 focus:ring-focus"
               />
             </form>
             <%!-- The syntax is here before a search comes up empty: a
@@ -1707,7 +1707,7 @@ defmodule HighWireWeb.TimelineLive do
               <summary
                 aria-label="Search filters"
                 title="Search filters"
-                class="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-full border border-gray-300 bg-white text-sm text-gray-500 shadow-sm transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400 dark:hover:bg-gray-800"
+                class="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-full border border-edge bg-input text-sm text-dim transition hover:bg-raised hover:text-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 ?
               </summary>

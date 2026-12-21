@@ -846,8 +846,8 @@ defmodule HighWireWeb.ProfileLive do
               class={[
                 "inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-2.5 py-1 text-xs leading-none transition-colors disabled:opacity-60",
                 if(@id in @blocked,
-                  do: "border-bad/50 bg-panel text-bad hover:bg-raised",
-                  else: "border-edge bg-panel text-muted hover:border-bad/50 hover:text-bad"
+                  do: "border-bad bg-panel text-bad hover:bg-raised",
+                  else: "border-edge bg-panel text-muted hover:border-bad hover:text-bad"
                 )
               ]}
             >
@@ -1167,7 +1167,7 @@ defmodule HighWireWeb.ProfileLive do
             <div class="md-body text-ink">
               {raw(Markdown.to_html(text(msg), blob_rev: @blob_rev))}
             </div>
-            <div class="mt-1 text-xs text-faint"><.age ts={ts(msg)} /></div>
+            <div class="mt-1 text-xs text-sub"><.age ts={ts(msg)} /></div>
           </div>
 
           <p

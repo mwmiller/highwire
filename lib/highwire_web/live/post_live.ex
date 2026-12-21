@@ -1153,7 +1153,7 @@ defmodule HighWireWeb.PostLive do
                     class={[
                       "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs leading-none transition-colors",
                       if(@reply_key == reply["key"],
-                        do: "border-accent bg-active font-medium text-accent",
+                        do: "border-accent bg-active font-medium text-paper",
                         else: "border-edge bg-raised text-dim hover:border-accent hover:text-accent"
                       )
                     ]}

@@ -50,20 +50,6 @@
      square, with an edge in the opposite colour to hold the silhouette. */
   --board-light: #cdc5b6;
   --board-dark: #9a9081;
-  --piece-white: #fffff0;
-  --piece-white-edge: rgba(20, 16, 10, 1);
-  --piece-black: #1a1712;
-  --piece-black-edge: rgba(255, 252, 240, 1);
-
-  /* Markdown bodies (.md-body). */
-  --md-strong: #ffffff;
-  --md-code-bg: #1d2025;
-  --md-code-fg: #c9d1d9;
-  --md-pre-bg: #15171b;
-  --md-quote: #343a47;
-  --md-meta: #9ba0ab;
-  --md-th-bg: #191c22;
-  --md-del: #8f93a0;
 }
 
 [data-theme="light"] {
@@ -95,19 +81,6 @@
 
   --board-light: #f1ece2;
   --board-dark: #bcb1a0;
-  --piece-white: #fffff0;
-  --piece-white-edge: rgba(20, 16, 10, 1);
-  --piece-black: #1a1712;
-  --piece-black-edge: rgba(255, 252, 240, 1);
-
-  --md-strong: #09090b;
-  --md-code-bg: #f4f4f5;
-  --md-code-fg: #1f2937;
-  --md-pre-bg: #f4f4f5;
-  --md-quote: #d4d4d8;
-  --md-meta: #52525b;
-  --md-th-bg: #f4f4f5;
-  --md-del: #6d6d76;
 }
 
 @layer base {
@@ -150,10 +123,10 @@
     @apply p-3 text-sm my-6 overflow-auto;
     border: 1px solid var(--border);
     border-radius: 4px;
-    background: var(--md-pre-bg);
+    background: var(--bg-raised);
   }
   code {
-    background: var(--md-code-bg);
+    background: var(--bg-raised);
   }
   blockquote {
     @apply border-l-2;
@@ -200,7 +173,7 @@
 .md-body h4,
 .md-body h5,
 .md-body h6 {
-  color: var(--md-strong);
+  color: var(--text-strong);
   font-weight: 700;
   margin: 0.8em 0 0.3em;
 }
@@ -224,7 +197,6 @@
   letter-spacing: 0.02em;
   text-transform: uppercase;
   vertical-align: 0.08em;
-  opacity: 0.8;
 }
 .md-body a[data-blob-state="missing"]::after {
   color: var(--warn-text);
@@ -235,15 +207,15 @@
 .md-body li { margin: 0.15em 0; }
 .md-body li p { margin: 0.1em 0; }
 .md-body code {
-  background: var(--md-code-bg);
+  background: var(--bg-raised);
   border-radius: 3px;
-  color: var(--md-code-fg);
+  color: var(--text);
   font-family: ui-monospace, monospace;
   font-size: 0.92em;
   padding: 1px 4px;
 }
 .md-body pre {
-  background: var(--md-pre-bg);
+  background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: 4px;
   margin: 0.5em 0;
@@ -253,8 +225,8 @@
 }
 .md-body pre code { background: none; color: var(--text); padding: 0; }
 .md-body blockquote {
-  border-left: 3px solid var(--md-quote);
-  color: var(--md-meta);
+  border-left: 3px solid var(--border);
+  color: var(--text-sub);
   margin: 0.5em 0;
   padding-left: 0.8em;
 }
@@ -291,9 +263,9 @@
 }
 .md-body th,
 .md-body td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
-.md-body th { background: var(--md-th-bg); color: var(--md-strong); }
-.md-body del { color: var(--md-del); }
-.md-body strong { color: var(--md-strong); }
+.md-body th { background: var(--bg-raised); color: var(--text-strong); }
+.md-body del { color: var(--text-dim); }
+.md-body strong { color: var(--text-strong); }
 
 /* Navigation buttons: in-app "back"/"go" affordances render as buttons,
    not underlined text links. Anchors keep the semantic link (middle
@@ -397,10 +369,10 @@ html[data-participating="off"] [data-pref-tab] {
 
 @keyframes gossip-flare {
   from {
-    box-shadow: 0 0 0 0 rgb(52 211 153 / 0.5);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dot-ok) 50%, transparent);
   }
   to {
-    box-shadow: 0 0 0 5px rgb(52 211 153 / 0);
+    box-shadow: 0 0 0 5px transparent;
   }
 }
 

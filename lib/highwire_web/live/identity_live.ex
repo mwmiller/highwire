@@ -523,7 +523,7 @@ defmodule HighWireWeb.IdentityLive do
               red, before the key is dropped for good. --%>
               <div
                 :if={@confirming == row["id"]}
-                class="mt-3 rounded border border-bad/40 bg-bad/5 p-3"
+                class="mt-3 rounded border border-bad bg-raised p-3"
               >
                 <p class="text-sm text-paper">
                   Permanently delete “{row["label"]}”? The private key is destroyed.
@@ -621,7 +621,7 @@ defmodule HighWireWeb.IdentityLive do
                 name="label"
                 value={@form_label}
                 placeholder="e.g. Main, Bot, Pub account"
-                class="mt-1 w-full rounded border border-edge bg-panel px-3 py-1.5 text-sm text-paper"
+                class="mt-1 w-full rounded border border-edge bg-panel px-3 py-1.5 text-sm text-paper placeholder:text-dim"
               />
             </div>
             <button type="submit" class="btn btn-primary">Create identity</button>

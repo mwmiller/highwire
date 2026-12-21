@@ -44,7 +44,7 @@ defmodule HighWireWeb.BlobController do
 
   def show(conn, %{"key" => key}) do
     case hex_key(key) do
-      {:ok, hex} -> serve(conn, resolve(hex))
+      {:ok, hex} -> serve(conn, resolve(conn, hex))
       {:error, _} -> send_resp(conn, 404, "not found")
     end
   end
@@ -130,11 +130,14 @@ defmodule HighWireWeb.BlobController do
 
   # The placeholder answers a blob whose bytes are not local yet, and the
   # short window is the point: the real blob takes over the URL as soon
-  # as it lands.
+  # as it lands. The bytes depend on the reader's theme cookie, so a shared
+  # cache must not hand one reader's copy to another, and the browser
+  # revalidates so a theme change paints the matching placeholder.
   defp serve(conn, {:generated, data}) do
     conn
     |> put_resp_content_type("image/svg+xml")
-    |> put_resp_header("cache-control", "public, max-age=60")
+    |> put_resp_header("cache-control", "private, no-cache")
+    |> put_resp_header("vary", "cookie")
     |> send_resp(200, data)
   end
 
@@ -251,7 +254,7 @@ defmodule HighWireWeb.BlobController do
     end
   end
 
-  defp resolve(hex) do
+  defp resolve(conn, hex) do
     cache = Path.join(Blob.cache_root(), hex)
     gen = Path.join([Blob.cache_root(), "gen", hex])
 
@@ -269,34 +272,38 @@ defmodule HighWireWeb.BlobController do
         # on sight; the neutral placeholder answers until the real
         # bytes land in the store above.
         _ = File.rm(gen)
-        {:generated, missing_blob_svg()}
+        {:generated, missing_blob_svg(conn)}
     end
   end
 
-  # Static, theme-aware via prefers-color-scheme (the SVG renders in an
-  # <img>, which honors media queries but not page CSS). No key in it:
-  # every missing blob looks the same, and only feed-id identicons get
-  # to be interesting.
-  @missing_blob_svg """
+  # Two flat variants: the SVG renders in an <img>, which honors media
+  # queries but not page CSS, so it cannot read the app's stored theme
+  # itself. The theme cookie the app keeps current picks the variant.
+  # No key in it: every missing blob looks the same, and only feed-id
+  # identicons get to be interesting.
+  @missing_blob_svg_dark """
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-    <style>
-      .bg { fill: #22252b; }
-      .fg { fill: #8f93a0; }
-      .dash { fill: none; stroke: #8f93a0; stroke-width: 2; stroke-dasharray: 7 5; opacity: 0.7; }
-      @media (prefers-color-scheme: light) {
-        .bg { fill: #e8eaef; }
-        .fg { fill: #65656e; }
-        .dash { stroke: #65656e; }
-      }
-    </style>
-    <rect class="bg" width="64" height="64"/>
-    <rect class="dash" x="5" y="5" width="54" height="54"/>
-    <path class="fg" d="M12 47 L26 31 L34 39 L42 29 L52 47 Z"/>
-    <circle class="fg" cx="45" cy="20" r="5"/>
+    <rect fill="#212429" width="64" height="64"/>
+    <rect fill="none" stroke="#8f93a0" stroke-width="2" stroke-dasharray="7 5" opacity="0.7" x="5" y="5" width="54" height="54"/>
+    <path fill="#8f93a0" d="M12 47 L26 31 L34 39 L42 29 L52 47 Z"/>
+    <circle fill="#8f93a0" cx="45" cy="20" r="5"/>
   </svg>
   """
 
-  defp missing_blob_svg, do: @missing_blob_svg
+  @missing_blob_svg_light """
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+    <rect fill="#e4e4e7" width="64" height="64"/>
+    <rect fill="none" stroke="#65656e" stroke-width="2" stroke-dasharray="7 5" opacity="0.7" x="5" y="5" width="54" height="54"/>
+    <path fill="#65656e" d="M12 47 L26 31 L34 39 L42 29 L52 47 Z"/>
+    <circle fill="#65656e" cx="45" cy="20" r="5"/>
+  </svg>
+  """
+
+  defp missing_blob_svg(conn) do
+    if Plug.Conn.fetch_cookies(conn).cookies["theme"] == "light",
+      do: @missing_blob_svg_light,
+      else: @missing_blob_svg_dark
+  end
 
   # Deterministic per feed id; cached under images/ident/ so the Blake2
   # hash and SVG assembly happen once per id ever.

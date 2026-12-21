@@ -153,10 +153,10 @@ defmodule HighWireWeb.Components.Board do
         !@compact && "h-14",
         @top? && "justify-start",
         !@top? && "justify-end",
-        @actionable && "cursor-pointer hover:bg-raised/70",
-        @state == :movable && "ring-1 ring-inset ring-edge",
-        @state == :selected && "bg-accent/20 ring-1 ring-inset ring-accent/60",
-        @state == :target && "ring-1 ring-inset ring-accent/50"
+        @actionable && "cursor-pointer hover:bg-panel",
+        @state == :movable && "ring-1 ring-inset ring-focus",
+        @state == :selected && "ring-2 ring-inset ring-accent",
+        @state == :target && "ring-1 ring-inset ring-accent"
       ]}
     >
       <span :if={!@top?} class="text-[9px] leading-none text-faint">{@p}</span>
@@ -193,8 +193,8 @@ defmodule HighWireWeb.Components.Board do
       class={[
         "rounded px-1 py-0.5 transition",
         @playable && "cursor-pointer text-muted hover:text-paper",
-        @state == :selected && "bg-accent/20 text-accent",
-        @state == :target && "text-accent ring-1 ring-inset ring-accent/50"
+        @state == :selected && "text-paper ring-2 ring-inset ring-accent",
+        @state == :target && "text-accent ring-1 ring-inset ring-accent"
       ]}
     >
       {@label} {@count}

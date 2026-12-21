@@ -167,7 +167,7 @@ defmodule HighWireWeb.WelcomeLive do
                   placeholder="host:port:@key.ed25519~seed"
                   autocomplete="off"
                   spellcheck="false"
-                  class="mt-1 w-full rounded border border-edge bg-raised px-3 py-1.5 font-mono text-sm text-paper"
+                  class="mt-1 w-full rounded border border-edge bg-raised px-3 py-1.5 font-mono text-sm text-paper placeholder:text-dim"
                 />
               </div>
               <button type="submit" class="btn btn-primary" disabled={@redeeming}>
