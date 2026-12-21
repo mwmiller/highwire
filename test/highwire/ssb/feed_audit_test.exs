@@ -39,6 +39,36 @@ defmodule HighWire.SSB.FeedAuditTest do
     start_supervised!({__MODULE__.FakeStream, items})
   end
 
+  test "frames without an integer sequence are skipped" do
+    items = [
+      %{"sequence" => 3},
+      %{"value" => %{"content" => "no sequence"}},
+      %{"sequence" => 2},
+      %{"sequence" => "1"},
+      %{"sequence" => nil},
+      %{"sequence" => 1}
+    ]
+
+    client = start_supervised!({__MODULE__.FakeStream, items})
+
+    assert {:ok, %{checked: 3, last: 3}} = FeedAudit.check(client, @id <> "junk")
+  end
+
+  test "the sync sentinel ends the read where it lands" do
+    items = [%{"sequence" => 2}, %{"sync" => true}, %{"sequence" => 1}]
+    client = start_supervised!({__MODULE__.FakeStream, items})
+
+    # The frame after the sentinel is never read: the list stops at 2.
+    assert {:ok, %{checked: 1, last: 2}} = FeedAudit.check(client, @id <> "sync")
+  end
+
+  test "an error frame is the error, not a verdict" do
+    items = [%{"sequence" => 2}, {:error, :boom}, %{"sequence" => 1}]
+    client = start_supervised!({__MODULE__.FakeStream, items})
+
+    assert {:error, :boom} = FeedAudit.check(client, @id <> "error")
+  end
+
   defmodule FakeStream do
     use GenServer
 
@@ -51,7 +81,13 @@ defmodule HighWire.SSB.FeedAuditTest do
     @impl true
     def handle_call({:stream, _name, _args, subscriber}, _from, items) do
       ref = make_ref()
-      Enum.each(items, &send(subscriber, {HighWire.SSB.Client, ref, {:item, &1}}))
+
+      # A map is an item frame; any other term is sent as it stands.
+      Enum.each(items, fn
+        item when is_map(item) -> send(subscriber, {HighWire.SSB.Client, ref, {:item, item}})
+        frame -> send(subscriber, {HighWire.SSB.Client, ref, frame})
+      end)
+
       send(subscriber, {HighWire.SSB.Client, ref, :done})
       {:reply, {:ok, ref}, items}
     end

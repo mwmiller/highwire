@@ -95,8 +95,6 @@ defmodule HighWire.SSB.FeedAudit do
   defp sequence(%{"sequence" => n}) when is_integer(n), do: n
   defp sequence(_item), do: nil
 
-  defp judge([]), do: {:error, :no_messages}
-
   defp judge(seqs) do
     seqs = Enum.reject(seqs, &is_nil/1)
 
