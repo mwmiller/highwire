@@ -2397,6 +2397,7 @@ defmodule HighWire.TimelineTest do
 
       assert_received {^ask_ref, page}
       assert length(page.rows) == 7
+      assert Enum.sort_by(page.rows, & &1["timestamp"], :desc) == page.rows
       assert page.more
       assert page.resume == 99
       assert state.pages == %{}
@@ -2426,6 +2427,7 @@ defmodule HighWire.TimelineTest do
 
       assert_received {^ask_ref, page}
       assert length(page.rows) == 7
+      assert Enum.sort_by(page.rows, & &1["timestamp"], :desc) == page.rows
       assert page.more
       assert page.resume == 12
       assert state.pages == %{}
@@ -2443,6 +2445,7 @@ defmodule HighWire.TimelineTest do
 
       assert_received {^ask_ref, page}
       assert length(page.rows) == 2
+      assert Enum.sort_by(page.rows, & &1["timestamp"], :desc) == page.rows
       refute page.more
       assert page.resume == nil
       assert state.pages == %{}

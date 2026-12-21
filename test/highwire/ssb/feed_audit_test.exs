@@ -69,6 +69,14 @@ defmodule HighWire.SSB.FeedAuditTest do
     assert {:error, :boom} = FeedAudit.check(client, @id <> "error")
   end
 
+  # The stream opens and then says nothing. The drain waits out its
+  # timeout and reads what arrived — nothing — as no messages.
+  test "a stream that opens and goes quiet times out to no verdict" do
+    client = start_supervised!({__MODULE__.FakeStream, :silent})
+
+    assert {:error, :no_messages} = FeedAudit.check(client, @id <> "silent")
+  end
+
   defmodule FakeStream do
     use GenServer
 
@@ -82,13 +90,18 @@ defmodule HighWire.SSB.FeedAuditTest do
     def handle_call({:stream, _name, _args, subscriber}, _from, items) do
       ref = make_ref()
 
-      # A map is an item frame; any other term is sent as it stands.
-      Enum.each(items, fn
-        item when is_map(item) -> send(subscriber, {HighWire.SSB.Client, ref, {:item, item}})
-        frame -> send(subscriber, {HighWire.SSB.Client, ref, frame})
-      end)
+      # `:silent` opens the stream and sends nothing at all, not even
+      # :done — the shape the drain's timeout is for.
+      unless items == :silent do
+        # A map is an item frame; any other term is sent as it stands.
+        Enum.each(items, fn
+          item when is_map(item) -> send(subscriber, {HighWire.SSB.Client, ref, {:item, item}})
+          frame -> send(subscriber, {HighWire.SSB.Client, ref, frame})
+        end)
 
-      send(subscriber, {HighWire.SSB.Client, ref, :done})
+        send(subscriber, {HighWire.SSB.Client, ref, :done})
+      end
+
       {:reply, {:ok, ref}, items}
     end
   end
