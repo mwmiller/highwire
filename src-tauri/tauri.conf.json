@@ -16,6 +16,7 @@
         "label": "main",
         "title": "HighWire",
         "url": "http://localhost:24042",
+        "backgroundColor": "#0e1013",
         "width": 1200,
         "height": 800,
         "minWidth": 800,

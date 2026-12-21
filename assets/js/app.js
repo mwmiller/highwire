@@ -261,6 +261,18 @@ function reloadBlobImages() {
   })
 }
 
+// The page paints itself, but the native window frame belongs to the OS
+// unless the window is told otherwise. Follow the stored theme there too:
+// the appearance paints the frame, and the window background is what the
+// macOS title bar tints from, so both take the theme's app surface.
+function syncWindowTheme(theme) {
+  if (!window.__TAURI__) return
+  const win = window.__TAURI__.window.getCurrentWindow()
+  const light = theme === "light"
+  win.setTheme(light ? "light" : "dark").catch(() => {})
+  win.setBackgroundColor(light ? "#f4f4f5" : "#0e1013").catch(() => {})
+}
+
 function applyPref(key, value) {
   const root = document.documentElement
   switch (key) {
@@ -269,6 +281,7 @@ function applyPref(key, value) {
       root.dataset.theme = theme
       setThemeCookie(theme)
       reloadBlobImages()
+      syncWindowTheme(theme)
       break
     }
     case "font-size":
@@ -355,6 +368,7 @@ let Prefs = {
 }
 
 applySpellcheck()
+syncWindowTheme(document.documentElement.dataset.theme)
 document.addEventListener("phx:page-loading-stop", () => applySpellcheck())
 
 // Post rows: clicking anywhere except a link or button opens the post
