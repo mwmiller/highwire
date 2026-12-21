@@ -2256,10 +2256,10 @@ defmodule HighWire.TimelineTest do
   end
 
   # Serves a paged roots stream the way the engine does — a page of rows,
-  # then the marker that carries the next cursor — followed by far more
-  # rows than the page asked for. The drain must stop at the page, not
-  # read the surplus into the GenServer call. The page here is the width
-  # the profile asks for: seven rows.
+  # newest first (reverse: true), then the marker that carries the next
+  # cursor — followed by far more rows than the page asked for. The drain
+  # must stop at the page, not read the surplus into the GenServer call.
+  # The page here is the width the profile asks for: seven rows.
   defmodule PagedClient do
     @moduledoc false
     use GenServer
@@ -2349,8 +2349,9 @@ defmodule HighWire.TimelineTest do
       {state, from}
     end
 
+    # Rows newest first, the way the engine sends them under reverse: true.
     defp page_rows(count) do
-      for i <- 1..count do
+      for i <- count..1//-1 do
         %{"key" => "%p#{i}.sha256", "timestamp" => 1_000 + i, "value" => %{"author" => "@a"}}
       end
     end
@@ -2401,8 +2402,9 @@ defmodule HighWire.TimelineTest do
       assert state.pages == %{}
 
       # The surplus rows are still in the mailbox, unread: the page took
-      # seven rather than walking the whole stream.
-      assert_received {HighWire.SSB.Client, ^ref, {:item, %{"key" => "%p8.sha256"}}}
+      # seven rather than walking the whole stream. The rows run newest
+      # first, so the surplus starts at p493.
+      assert_received {HighWire.SSB.Client, ^ref, {:item, %{"key" => "%p493.sha256"}}}
     end
 
     test "rows held up behind the reload still answer the ask" do
@@ -2796,6 +2798,33 @@ defmodule HighWire.TimelineTest do
       {page, _state} = ask_page(feed_state(client))
 
       assert Enum.map(page.rows, & &1.msg["key"]) == ["%root1.sha256"]
+      assert page.more
+      assert page.resume == 77
+    end
+
+    test "a feed-tab page keeps the engine's newest-first order" do
+      # The engine answers reverse: true newest first. The page must keep
+      # that order for the feed tab, which does not sort the rows again.
+      marker = {:item, %{"marker" => true, "resume" => 77}}
+
+      frames = [
+        {:item, root_item(3)},
+        {:item, root_item(2)},
+        {:item, root_item(1)},
+        marker,
+        :done
+      ]
+
+      {:ok, client} = ScriptClient.start(frames)
+
+      {page, _state} = ask_page(feed_state(client))
+
+      assert Enum.map(page.rows, & &1.msg["key"]) == [
+               "%root3.sha256",
+               "%root2.sha256",
+               "%root1.sha256"
+             ]
+
       assert page.more
       assert page.resume == 77
     end
