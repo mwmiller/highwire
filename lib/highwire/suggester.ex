@@ -14,19 +14,21 @@ defmodule HighWire.Suggester do
   process), and that task writes the persisted cache before reporting
   back — so disk I/O never sits on any hot path either.
 
-  Rows are cached until the inputs change. Following a suggested feed
-  changes the follow list, which is exactly the event that regenerates
-  the list. The cached rows are loaded at startup, so the rail shows
-  last-known suggestions while the first ranking runs.
+  Rows are cached until the inputs change or the reader refreshes.
+  Following a suggested feed changes the follow list, which is exactly
+  the event that regenerates the list. The saved rows load at startup,
+  and the first ranking only fills the reserve behind them; the rail
+  keeps last session's rows until the inputs change or the reader asks
+  for another set. The disk cache always holds the rows on screen.
 
   Variety comes from a prefetched queue: each ranking produces two
   sets. A changed input graph displays the first immediately and holds
   the second in `ready`; `refresh/1` displays the next ready set
-  synchronously and, when the queue runs dry, kicks a background
-  ranking whose first set is displayed on completion — so a refresh
-  returns what exists now and pays for the next one off-process.
-  `get_suggestions/1` is a pure read: sets never rotate without a
-  refresh.
+  synchronously, saves it to disk, and when the queue runs dry kicks a
+  background ranking whose first set is displayed on completion — so a
+  refresh returns what exists now and pays for the next one
+  off-process. `get_suggestions/1` is a pure read: sets never rotate
+  without a refresh.
   """
 
   use GenServer
@@ -140,9 +142,10 @@ defmodule HighWire.Suggester do
         {:noreply, refill(state)}
 
       [] ->
-        if state.task_ref do
-          # A ranking is already in flight — it becomes the set this
-          # refresh is owed when it lands.
+        if state.task_ref || state.ranked == nil do
+          # A ranking is already in flight, or the first inputs have not
+          # arrived yet — the next ranking to land is the set this
+          # refresh is owed.
           {:noreply, %{state | wants_serve: true}}
         else
           {:noreply, rank_now(state, state.ranked)}

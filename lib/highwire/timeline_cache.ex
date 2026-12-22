@@ -22,9 +22,9 @@ defmodule HighWire.TimelineCache do
   rather than through this payload — but this file is plaintext, so a
   private row is dropped here as well, whatever the caller hands over.
 
-  One writer, no second copy: the Timeline writes the snapshot through
-  this process and reads it back when it starts. The DETS table is named
-  for the process, so tests can run their own instance beside the
+  One writer for this snapshot: the Timeline writes it through this
+  process and reads it back when it starts. The DETS table is named for
+  the process, so tests can run their own instance beside the
   application's.
   """
 
@@ -88,7 +88,7 @@ defmodule HighWire.TimelineCache do
 
   # What the first render reads: the rows, the profiles they name, the
   # likes and the index the sentences resolve against, the viewer's own
-  # id and the follows the rail lists.
+  # id, and the follows, blocks, and contacts draw the rail reads.
   defp first_screen(payload) do
     %{
       feed: Enum.reject(payload.feed, &private?/1),

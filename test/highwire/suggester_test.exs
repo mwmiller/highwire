@@ -224,6 +224,28 @@ defmodule HighWire.SuggesterTest do
       assert length(:sys.get_state(:test_suggester).ready) == 1
     end
 
+    test "a refresh before the first inputs is served by the first ranking" do
+      cache = tmp_cache_path()
+      saved = [%{"id" => "@saved=.ed25519", "followers" => 5}]
+      File.write!(cache, Jason.encode!(saved))
+      start(cache)
+
+      assert :ok = Suggester.refresh(:test_suggester)
+
+      Suggester.cast_inputs(
+        [follow(@xxx, @a)],
+        [@me, @xxx],
+        @me,
+        nil,
+        MapSet.new(),
+        :test_suggester
+      )
+
+      assert wait_until(fn ->
+               Suggester.get_suggestions(:test_suggester) == [%{"id" => @a, "followers" => 1}]
+             end)
+    end
+
     test "a refresh saves the served reserve to disk at once" do
       cache = tmp_cache_path()
       start(cache)

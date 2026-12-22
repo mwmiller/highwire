@@ -1138,10 +1138,10 @@ defmodule HighWire.Timeline do
       blob_timer: nil,
       blob_rev: 0,
       network: nil,
-      # Seeded from the Suggester's disk cache so the rail shows
-      # last-known rows immediately. The ranking process keeps its own
-      # cache and reserve; Timeline only filters what it reads before it
-      # reaches a payload.
+      # The last suggestion rows read from Suggester, filtered against
+      # follows and blocks. Seeded from its disk cache so the rail shows
+      # last session's rows immediately; Suggester keeps the cache and
+      # reserve, Timeline keeps only the rows shown.
       suggestions: Suggester.get_suggestions(),
       active: %{},
       gen: 0,
@@ -1177,7 +1177,7 @@ defmodule HighWire.Timeline do
       # so the first candidate list matches it and the contacts hold,
       # and the suggestion cache shows the last known rows meanwhile.
       send(self(), :connect)
-      {:ok, %{state | messages: cached_screen(state) || state.messages}}
+      {:ok, seed_cached_screen(state)}
     else
       {:ok, %{state | status: :disabled}}
     end
@@ -1192,6 +1192,8 @@ defmodule HighWire.Timeline do
     contacts = Contacts.redraw()
     payload = Map.put(state.messages, :contacts, contacts)
 
+    # Save only a screen with an identity; an empty boot screen waits for
+    # the first full payload.
     if is_binary(Map.get(payload, :self_id)), do: TimelineCache.save(payload)
     if state.status == :ok, do: broadcast_updated(payload)
 
@@ -3131,15 +3133,12 @@ defmodule HighWire.Timeline do
 
     cond do
       fresh != Map.get(state, :suggestions, []) ->
-        if state.status == :ok do
-          payload = Map.put(state.messages, :suggestions, fresh)
-          broadcast_updated(payload)
-          {:noreply, %{state | suggestions: fresh, messages: payload}}
-        else
-          # Keep the read so the first finalize after connecting carries
-          # it; the connecting view keeps showing its cached rows.
-          {:noreply, %{state | suggestions: fresh}}
-        end
+        payload = Map.put(state.messages, :suggestions, fresh)
+        # While connecting there is no broadcast: the event means the
+        # timeline is live. Keep the rows so the first payload carries
+        # them and new mounts read the same screen.
+        if state.status == :ok, do: broadcast_updated(payload)
+        {:noreply, %{state | suggestions: fresh, messages: payload}}
 
       tries > 0 ->
         {:noreply, schedule_suggestions_sync(state, tries - 1)}
@@ -4159,15 +4158,15 @@ defmodule HighWire.Timeline do
     kick_profile_fetch(state, missing, base, post_refs)
   end
 
-  # The cached payload with the rail seeded from it: the contacts draw is
-  # offered its old candidate list so the engine's matching list keeps it,
-  # and the saved suggestions ride along while connecting. Suggestions
-  # have one disk owner (Suggester's cache); TimelineCache does not keep
-  # them, so they are read from Suggester and filtered like live rows.
-  defp cached_screen(state) do
+  # Restore the last first screen for the rail. Contacts get their old
+  # candidate list and draw so the engine's matching list keeps them;
+  # suggestions come from Suggester's cache, their only disk copy, and
+  # are filtered like live rows. The stored rows become the state's last
+  # read, so later diffs compare like with like.
+  defp seed_cached_screen(state) do
     case cached_messages() do
       nil ->
-        nil
+        state
 
       payload ->
         follows = Map.get(payload, :follows, [])
@@ -4180,7 +4179,7 @@ defmodule HighWire.Timeline do
         )
 
         suggestions = reject_covered(state.suggestions, follows, blocked)
-        Map.put(payload, :suggestions, suggestions)
+        %{state | messages: Map.put(payload, :suggestions, suggestions), suggestions: suggestions}
     end
   end
 

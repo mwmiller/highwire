@@ -5,11 +5,11 @@ defmodule HighWire.Contacts do
 
   The rail used to be a sliding window over the alphabetized roll,
   stepped by a clock — faces drifted past whether or not anything had
-  changed. This holds one draw instead: taken when the follow list
-  changes (or when the process restarts), then returned unchanged on
-  every read, so the rail holds still between contact edits. A draw is
-  sorted by display alias for presentation, through the same read model
-  every view resolves names with.
+  changed. This holds one draw instead: restored from the cached screen
+  at boot, taken again when the follow list changes or the reader asks
+  for a shuffle, and returned unchanged on every read. A draw is sorted
+  by display alias for presentation, through the same read model every
+  view resolves names with.
   """
 
   use GenServer
