@@ -43,7 +43,7 @@ defmodule HighWire.ContactCache do
   @doc "Everything the last session converged, or nothing when nothing is stored."
   @spec load(atom()) :: converged()
   def load(server \\ __MODULE__) do
-    if Process.whereis(server), do: GenServer.call(server, :load, 5_000), else: empty()
+    if Process.whereis(server), do: GenServer.call(server, :load, 30_000), else: empty()
   end
 
   @doc "What an empty cache reads as."

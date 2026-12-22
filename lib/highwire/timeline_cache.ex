@@ -94,7 +94,8 @@ defmodule HighWire.TimelineCache do
       like_counts: Map.get(payload, :like_counts, %{}),
       index: Map.get(payload, :index, %{}),
       self_id: Map.get(payload, :self_id),
-      follows: Map.get(payload, :follows, [])
+      follows: Map.get(payload, :follows, []),
+      contacts: Map.get(payload, :contacts, [])
     }
   end
 

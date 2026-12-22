@@ -11,6 +11,7 @@ defmodule HighWire.TimelineCacheTest do
     likes_by: %{"%feed=.sha256" => ["@me=.ed25519"]},
     index: %{"%feed=.sha256" => "@me=.ed25519"},
     follows: ["@me=.ed25519"],
+    contacts: ["@peer=.ed25519"],
     self_id: "@me=.ed25519"
   }
 
@@ -39,6 +40,7 @@ defmodule HighWire.TimelineCacheTest do
     assert cached.index == @payload.index
     assert cached.self_id == @payload.self_id
     assert cached.follows == @payload.follows
+    assert cached.contacts == @payload.contacts
 
     # Search reads its own index; the message corpus is not kept.
     refute Map.has_key?(cached, :messages)

@@ -75,12 +75,45 @@ defmodule HighWire.SSB.Relations do
   @impl true
   def init(opts) do
     _ = new_tables()
-    {:ok, %{persist: open_store(Keyword.get(opts, :path, store_path()))}}
+    store = open_store(Keyword.get(opts, :path, store_path()))
+    parent = self()
+
+    # Reading the persisted graph can take a second or more on a large
+    # store, so it runs in a linked task and the rest of the app can boot
+    # while it finishes. Linked so a restarted process cannot be raced by
+    # the old task writing into its fresh tables. Reads wait on the marker
+    # it leaves.
+    spawn_link(fn ->
+      try do
+        if store, do: load_store()
+      rescue
+        error -> Logger.warning("relations: load failed: #{Exception.message(error)}")
+      catch
+        kind, reason -> Logger.warning("relations: load failed: #{inspect({kind, reason})}")
+      end
+
+      :ets.insert(@table, {:loaded, true})
+      send(parent, :loaded)
+    end)
+
+    {:ok, %{persist: store, loaded?: false, waiters: []}}
   end
 
   @impl true
+  def handle_call(:await_load, from, %{loaded?: false} = state) do
+    {:noreply, %{state | waiters: [from | state.waiters]}}
+  end
+
+  def handle_call(:await_load, _from, state), do: {:reply, :ok, state}
+
   def handle_call(:create, _from, state) do
     {:reply, new_tables(), state}
+  end
+
+  @impl true
+  def handle_info(:loaded, state) do
+    Enum.each(state.waiters, &GenServer.reply(&1, :ok))
+    {:noreply, %{state | loaded?: true, waiters: []}}
   end
 
   @impl true
@@ -120,6 +153,10 @@ defmodule HighWire.SSB.Relations do
   @spec fold(map()) :: :ok
   def fold(%{"value" => %{"author" => author, "content" => content}} = msg)
       when is_binary(author) and is_map(content) do
+    # A fold that lands while the persisted graph is still loading could be
+    # overwritten by an older stored row; wait for the load to finish first.
+    ensure_loaded()
+
     case content["contact"] do
       contact when is_binary(contact) ->
         ts = timestamp(msg)
@@ -161,7 +198,10 @@ defmodule HighWire.SSB.Relations do
   each newest first.
   """
   @spec of(binary()) :: relations()
-  def of(id) when is_binary(id), do: read(@table, id)
+  def of(id) when is_binary(id) do
+    ensure_loaded()
+    read(@table, id)
+  end
 
   def of(_id), do: empty()
 
@@ -175,7 +215,10 @@ defmodule HighWire.SSB.Relations do
   the reader — and together the two are what a standing is made of.
   """
   @spec incoming(binary() | nil) :: relations()
-  def incoming(id) when is_binary(id), do: read(@incoming, id)
+  def incoming(id) when is_binary(id) do
+    ensure_loaded()
+    read(@incoming, id)
+  end
 
   def incoming(_id), do: empty()
 
@@ -186,6 +229,8 @@ defmodule HighWire.SSB.Relations do
   """
   @spec edges() :: [{binary(), binary(), :follows | :blocks}]
   def edges do
+    ensure_loaded()
+
     @table
     |> :ets.tab2list()
     |> Enum.flat_map(&edge/1)
@@ -208,6 +253,7 @@ defmodule HighWire.SSB.Relations do
   """
   @spec standings([binary()], keyword()) :: %{optional(binary()) => standing()}
   def standings(ids, opts) do
+    ensure_loaded()
     self_id = Keyword.get(opts, :self_id)
     mine_follows = to_set(Keyword.get(opts, :follows))
     mine_blocked = to_set(Keyword.get(opts, :blocked))
@@ -402,7 +448,6 @@ defmodule HighWire.SSB.Relations do
            {:access, :read_write}
          ]) do
       {:ok, @dets} ->
-        load_store()
         true
 
       {:error, reason} ->
@@ -413,6 +458,28 @@ defmodule HighWire.SSB.Relations do
     error ->
       Logger.warning("relations: cannot open #{inspect(path)}: #{Exception.message(error)}")
       false
+  end
+
+  defp ensure_loaded do
+    case :ets.member(@table, :loaded) do
+      true ->
+        :ok
+
+      false ->
+        case Process.whereis(__MODULE__) do
+          nil ->
+            :ok
+
+          pid ->
+            try do
+              GenServer.call(pid, :await_load, 30_000)
+            catch
+              _, _ -> :ok
+            end
+        end
+    end
+  rescue
+    ArgumentError -> :ok
   end
 
   # Both indexes come back from the one row: the pair is the key in each.

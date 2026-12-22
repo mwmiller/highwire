@@ -365,18 +365,11 @@ defmodule HighWire.SearchIndex do
 
     ensure_status_table()
     :persistent_term.put(@searches, :counters.new(1, [:atomics]))
+    put_status(if enabled?, do: :connecting, else: :disabled)
 
-    case open_dets(path) do
-      :ok ->
-        migrate_layout()
-        put_status(if enabled?, do: :connecting, else: :disabled)
-        {:ok, %{base | cursor: read_cursor()}, {:continue, :maybe_connect}}
-
-      {:error, reason} ->
-        Logger.error("[search_index] failed to open dets #{inspect(path)}: #{inspect(reason)}")
-        put_status(:unavailable)
-        {:ok, %{base | enabled?: false}}
-    end
+    # Opening the table can repair a large file, so it runs after init
+    # returns and the rest of the app can boot while it finishes.
+    {:ok, base, {:continue, :open}}
   end
 
   defp start_client do
@@ -648,6 +641,20 @@ defmodule HighWire.SearchIndex do
     put_status(:reconnecting)
     Process.send_after(self(), :connect, ms)
     {:noreply, %{state | ref: nil, phase: :idle}}
+  end
+
+  @impl true
+  def handle_continue(:open, %{path: path} = state) do
+    case open_dets(path) do
+      :ok ->
+        migrate_layout()
+        {:noreply, %{state | cursor: read_cursor()}, {:continue, :maybe_connect}}
+
+      {:error, reason} ->
+        Logger.error("[search_index] failed to open dets #{inspect(path)}: #{inspect(reason)}")
+        put_status(:unavailable)
+        {:noreply, %{state | enabled?: false}}
+    end
   end
 
   @impl true

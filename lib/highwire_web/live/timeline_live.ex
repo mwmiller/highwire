@@ -761,8 +761,20 @@ defmodule HighWireWeb.TimelineLive do
          %{assigns: %{status: status, view: view, paged: paged, page_inflight: inflight}} = socket
        ) do
     cond do
-      not (connected?(socket) and status == :ok) ->
+      not connected?(socket) ->
         socket
+
+      status != :ok ->
+        # Plant an empty page shell so the window rows already in hand —
+        # the last session's cached first screen — merge into the tab
+        # while the engine connection finishes. The engine page itself
+        # is asked for once the timeline reports :ok.
+        if Map.has_key?(paged, view) do
+          socket
+        else
+          shell = %{rows: [], resume: nil, more: false, loaded?: false}
+          assign(socket, :paged, Map.put(paged, view, shell))
+        end
 
       MapSet.member?(inflight, {view, nil}) ->
         socket

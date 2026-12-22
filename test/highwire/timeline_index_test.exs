@@ -146,11 +146,27 @@ defmodule HighWire.TimelineIndexTest do
       :ok = Supervisor.terminate_child(HighWire.Supervisor, Timeline)
       {:ok, _pid} = Supervisor.restart_child(HighWire.Supervisor, Timeline)
 
-      state = :sys.get_state(Timeline)
+      state = await_contact_cache()
 
       assert MapSet.member?(state.contact_keys, key)
       assert MapSet.member?(state.contact_edges, {"@seed-a.ed25519", "@seed-b.ed25519"})
       assert state.collapsed_contacts.rows[{"@seed-a.ed25519", :followed}] == [spate]
+    end
+  end
+
+  defp await_contact_cache(attempts \\ 100) do
+    state = :sys.get_state(Timeline)
+
+    cond do
+      Map.get(state, :contact_cache_ready?, true) ->
+        state
+
+      attempts > 0 ->
+        Process.sleep(10)
+        await_contact_cache(attempts - 1)
+
+      true ->
+        state
     end
   end
 

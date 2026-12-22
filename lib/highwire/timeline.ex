@@ -996,10 +996,25 @@ defmodule HighWire.Timeline do
 
     # What the last session's contact drain converged — the keys it has
     # folded, the follow edges they named, the collapsed rows the payload
-    # renders. With these in hand the drain resumes from its cursor
-    # instead of walking and re-folding the store's whole contact
-    # history, which is the fold that used to hold up the first payload.
-    contacts = ContactCache.load()
+    # renders. It is read off-process so the first screen can mount while
+    # the file loads; the contact drain waits for it to land.
+    parent = self()
+
+    case Task.Supervisor.start_child(HighWire.TaskSupervisor, fn ->
+           contacts =
+             try do
+               ContactCache.load()
+             rescue
+               _ -> ContactCache.empty()
+             catch
+               _, _ -> ContactCache.empty()
+             end
+
+           send(parent, {:contact_cache_loaded, contacts})
+         end) do
+      {:ok, _pid} -> :ok
+      _ -> send(self(), {:contact_cache_loaded, ContactCache.empty()})
+    end
 
     # The feeds the store holds an about for — the rail's filter — back
     # from the profile file, so the filter is armed at boot and the about
@@ -1032,8 +1047,9 @@ defmodule HighWire.Timeline do
       # converged history when a drain re-runs) and the follow edges the
       # rail ranks against, which are one deduplicated pair per
       # relationship.
-      contact_keys: contacts.keys,
-      contact_edges: contacts.edges,
+      contact_keys: MapSet.new(),
+      contact_edges: MapSet.new(),
+      contact_cache_ready?: false,
       # The store-wide contact drain folds into one row per author per
       # direction per spate. That fold is the single most expensive step
       # over the 200k+ edits the drain carries, and running it inside
@@ -1043,7 +1059,7 @@ defmodule HighWire.Timeline do
       # edits touched), and the payload merges the finished rows. The
       # spates carry their own time bounds, so a later edit merges into
       # the spate it belongs to without the messages that formed it.
-      collapsed_contacts: %{by_group: contacts.groups, rows: contacts.groups},
+      collapsed_contacts: %{by_group: %{}, rows: %{}},
       about_ref: nil,
       # True while the about tail's backlog is still arriving: a name
       # taught by the snapshot republishes once, when the sentinel closes
@@ -2629,6 +2645,27 @@ defmodule HighWire.Timeline do
   defp probe(name, level, note), do: %{name: name, level: level, note: note}
 
   @impl true
+  def handle_info({:contact_cache_loaded, contacts}, state) do
+    groups = Map.merge(contacts.groups, Map.get(state.collapsed_contacts, :rows, %{}))
+
+    state = %{
+      state
+      | contact_keys: MapSet.union(contacts.keys, Map.get(state, :contact_keys, MapSet.new())),
+        contact_edges: MapSet.union(contacts.edges, Map.get(state, :contact_edges, MapSet.new())),
+        collapsed_contacts: %{by_group: groups, rows: groups}
+    }
+
+    state = Map.put(state, :contact_cache_ready?, true)
+
+    state =
+      if Map.get(state, :contacts_primed?, false) and is_pid(Map.get(state, :client)),
+        do: maybe_open_drain(state),
+        else: state
+
+    {:noreply, state}
+  end
+
+  @impl true
   def handle_info(:connect, state) do
     if Sidecar.status() == :ready do
       connect(state)
@@ -3641,7 +3678,8 @@ defmodule HighWire.Timeline do
   # @drain_refresh_ms later.
   defp maybe_open_drain(state) do
     state =
-      if state.contact_ref == nil and drain_due?(state) do
+      if state.contact_ref == nil and drain_due?(state) and
+           Map.get(state, :contact_cache_ready?, true) do
         open_drain(state)
       else
         state

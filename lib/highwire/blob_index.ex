@@ -86,12 +86,38 @@ defmodule HighWire.BlobIndex do
   @impl true
   def init(_opts) do
     Process.flag(:trap_exit, true)
-    rows = load()
+
+    # Opening the table stays here so this process owns it; reading the
+    # rows and re-checking stored file kinds runs in a spawned task, so
+    # the boot can finish while the large store loads.
+    {:ok, %{rows: [], sweeping: false}, {:continue, :open}}
+  end
+
+  @impl true
+  def handle_continue(:open, state) do
+    parent = self()
+
+    case open() do
+      :ok ->
+        # Linked so the task dies with the owner instead of folding a table
+        # that has already been closed and replaced.
+        spawn_link(fn -> send(parent, {:loaded, load_rows()}) end)
+
+      {:error, reason} ->
+        Logger.warning("blob index could not open its table: #{inspect(reason)}")
+        send(self(), {:loaded, []})
+    end
+
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info({:loaded, rows}, state) do
     publish(rows)
     if rows == [], do: put(:status, :indexing)
     Process.send_after(self(), :sweep, 1_000)
 
-    {:ok, %{rows: rows, sweeping: false}}
+    {:noreply, %{state | rows: rows}}
   end
 
   @impl true
@@ -271,26 +297,23 @@ defmodule HighWire.BlobIndex do
 
   # -- storage -----------------------------------------------------------
 
-  defp load do
-    case open() do
-      :ok ->
-        rows =
-          :dets.foldl(
-            fn {hex, ref, kind, size, mtime}, acc ->
-              [%{hex: hex, ref: ref, kind: kind, size: size, mtime: mtime} | acc]
-            end,
-            [],
-            @table
-          )
-          |> Enum.map(&retell_and_save/1)
+  defp load_rows do
+    rows =
+      :dets.foldl(
+        fn {hex, ref, kind, size, mtime}, acc ->
+          [%{hex: hex, ref: ref, kind: kind, size: size, mtime: mtime} | acc]
+        end,
+        [],
+        @table
+      )
+      |> Enum.map(&retell_and_save/1)
 
-        :dets.sync(@table)
-        rows
-
-      {:error, reason} ->
-        Logger.warning("blob index could not open its table: #{inspect(reason)}")
-        []
-    end
+    :dets.sync(@table)
+    rows
+  rescue
+    e ->
+      Logger.warning("blob index load failed: #{Exception.message(e)}")
+      []
   end
 
   # A row stored as a plain file is read again once: the bytes never

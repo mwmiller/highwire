@@ -24,8 +24,6 @@ defmodule HighWire.Application do
         [HighWire.Drafts] ++
         [
           HighWire.Suggester,
-          HighWire.SearchIndex,
-          HighWire.BlobIndex,
           HighWire.SSB.MessageIndex,
           HighWire.ThreadGraph,
           HighWire.TimelineCache,
@@ -39,7 +37,11 @@ defmodule HighWire.Application do
           HighWire.SSB.Relations,
           HighWire.ContactCache,
           HighWire.Timeline,
-          HighWireWeb.Endpoint
+          HighWireWeb.Endpoint,
+          # The disk-heavy indexes start after the HTTP listener is up,
+          # so the window and cached feed are served while they load.
+          HighWire.SearchIndex,
+          HighWire.BlobIndex
         ]
 
     opts = [strategy: :one_for_one, name: HighWire.Supervisor]
