@@ -167,6 +167,12 @@ to that engine and starts nothing — one repo, one writer.
 `HIGHWIRE_BLOB_STORE` overrides just the blob store, for a setup that
 keeps blobs outside the engine home.
 
+On macOS, remove `~/Library/Application Support/.burrito/highwire_erts-*/`
+before reinstalling a local rebuild at the same version. Burrito keeps
+the unpacked release there under a directory named by app version and
+Erlang version, so it reuses the old unpacked code for a same-version
+rebuild. A new version unpacks into its own directory.
+
 ## License
 
 MIT (see `LICENSE`). See `THIRD_PARTY.md` for the erlbutt/GPL notice.
