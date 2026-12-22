@@ -144,7 +144,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
     # Present whether or not a set is loaded yet — an empty rail can
     # still ask for one.
-    assert html =~ "Show another set"
+    assert html =~ "Shuffle"
 
     # The ranking runs off-process, so there is no round trip for the
     # press to wait in: it is answered by taking the hold, and the
@@ -163,7 +163,7 @@ defmodule HighWireWeb.TimelineLiveTest do
     row = %{"id" => "@stranger=.ed25519", "followers" => 2}
     html = notify(view, %{feed_payload([]) | suggestions: [row]})
 
-    assert html =~ "Show another set"
+    assert html =~ "Shuffle"
     refute html =~ "Finding…"
     assert html =~ "a few followers"
   end
@@ -180,7 +180,7 @@ defmodule HighWireWeb.TimelineLiveTest do
     _ = render_click(view, "expand", %{"key" => "__notify__"})
 
     html = render(view)
-    assert html =~ "Show another set"
+    assert html =~ "Shuffle"
     refute html =~ "Finding…"
   end
 

@@ -53,7 +53,7 @@ defmodule HighWireWeb.TimelineLive do
     {:mentions, "Mentions"}
   ]
 
-  # How long "Show another set" holds the button down waiting for the
+  # How long "Shuffle" holds the button down waiting for the
   # Suggester. The Timeline gives its ranking 25 tries at 400ms; this
   # ends sooner, so a ranking with nothing new to offer cannot leave
   # the reader staring at a dead button for ten seconds.
@@ -193,7 +193,7 @@ defmodule HighWireWeb.TimelineLive do
     {:noreply, assign(socket, arrived: MapSet.new(), arrived_timer: nil)}
   end
 
-  # The other end of the "Show another set" hold: a payload carries the
+  # The other end of the "Shuffle" hold: a payload carries the
   # ranking's answer, and this ends the hold when no answer came at all.
   def handle_info(:suggestions_hold_over, socket) do
     {:noreply, assign(socket, :suggestions_pending, false)}
@@ -1676,12 +1676,14 @@ defmodule HighWireWeb.TimelineLive do
             type="button"
             phx-click="refresh-suggestions"
             disabled={@suggestions_pending}
+            title="Pick a new set of suggestions"
+            aria-label="Pick a new set of suggestions"
             class={[
               "w-full px-4 py-1 text-left text-[11px] text-faint transition",
               unless(@suggestions_pending, do: "hover:bg-raised hover:text-paper")
             ]}
           >
-            {if @suggestions_pending, do: "Finding…", else: "Show another set"}
+            {if @suggestions_pending, do: "Finding…", else: "Shuffle"}
           </button>
         </div>
 
