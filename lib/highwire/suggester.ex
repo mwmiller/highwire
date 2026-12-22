@@ -132,9 +132,11 @@ defmodule HighWire.Suggester do
     case state.ready do
       [set | rest] ->
         # The reserve exists for exactly this: swap it in without
-        # waiting on any task, and start a background ranking so the
-        # next refresh has a fresh pair to draw from.
+        # waiting on any task, save it as the new disk cache, and start
+        # a background ranking so the next refresh has a fresh pair to
+        # draw from.
         state = %{state | rows: set, ready: rest}
+        save_cache(state.cache_path, set)
         {:noreply, refill(state)}
 
       [] ->

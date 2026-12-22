@@ -224,6 +224,24 @@ defmodule HighWire.SuggesterTest do
       assert length(:sys.get_state(:test_suggester).ready) == 1
     end
 
+    test "a refresh saves the served reserve to disk at once" do
+      cache = tmp_cache_path()
+      start(cache)
+
+      reserved = [%{"id" => "@reserved=.ed25519", "followers" => 1}]
+      first = [%{"id" => "@first=.ed25519", "followers" => 1}]
+
+      # No ranked inputs, so the refill behind the swap has no task to run
+      # and cannot overwrite the cache before this test reads it.
+      :sys.replace_state(:test_suggester, fn st ->
+        %{st | rows: first, ready: [reserved], ranked: nil}
+      end)
+
+      assert :ok = Suggester.refresh(:test_suggester)
+      assert Suggester.get_suggestions(:test_suggester) == reserved
+      assert {:ok, ^reserved} = cache |> File.read!() |> Jason.decode()
+    end
+
     test "the prefetched reserve does not grow without bound" do
       cache = tmp_cache_path()
       start(cache)

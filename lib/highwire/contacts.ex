@@ -65,12 +65,26 @@ defmodule HighWire.Contacts do
     end
   end
 
+  @doc "Take a fresh draw from the current candidates, even if they did not change."
+  @spec redraw(GenServer.server()) :: [String.t()]
+  def redraw(server \\ __MODULE__) do
+    case GenServer.whereis(server) do
+      nil -> []
+      pid -> GenServer.call(pid, :redraw)
+    end
+  end
+
   @impl true
   def init(_opts), do: {:ok, %{all: nil, selected: []}}
 
   @impl true
   def handle_call(:contacts, _from, state) do
     {:reply, sort_by_alias(state.selected), state}
+  end
+
+  def handle_call(:redraw, _from, state) do
+    selected = draw(state.all || [])
+    {:reply, sort_by_alias(selected), %{state | selected: selected}}
   end
 
   def handle_call({:seed, candidates, selected}, _from, %{all: nil} = state) do

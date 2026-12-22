@@ -7,9 +7,11 @@ defmodule HighWire.TimelineCache do
   The Timeline builds its full payload at every finalize; only the part
   the first render needs is kept here — the feed rows, the profiles they
   name, the like counts, the author index the rows resolve against, the
-  viewer's own id and the follow list the rail reads. The flat message
-  corpus search runs over is not kept: search answers from its own index,
-  and those two thousand projections are most of the file.
+  viewer's own id, the follow list, the blocked ids and the contacts draw
+  the rail reads. Suggestions are not kept here: HighWire.Suggester owns
+  their disk cache, so there is only one copy. The flat message corpus
+  search runs over is not kept: search answers from its own index, and
+  those two thousand projections are most of the file.
 
   The cache is not a source of truth. The first payload the window
   builds replaces it wholesale, exactly as it replaces the empty page,
@@ -95,6 +97,7 @@ defmodule HighWire.TimelineCache do
       index: Map.get(payload, :index, %{}),
       self_id: Map.get(payload, :self_id),
       follows: Map.get(payload, :follows, []),
+      blocked: Map.get(payload, :blocked, []),
       contacts: Map.get(payload, :contacts, [])
     }
   end

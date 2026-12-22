@@ -57,6 +57,23 @@ defmodule HighWire.ContactsTest do
       assert Enum.all?(redrawn, &(&1 in others))
     end
 
+    test "redraw takes a new draw from the same candidates and keeps it" do
+      start()
+      candidates = ids(20)
+      saved = Enum.take(candidates, 7)
+
+      Contacts.seed(candidates, saved, :test_contacts)
+      drawn = Contacts.redraw(:test_contacts)
+
+      assert length(drawn) == 7
+      assert Enum.uniq(drawn) == drawn
+      assert Enum.all?(drawn, &(&1 in candidates))
+
+      # The same follow list offered again keeps the redrawn set.
+      Contacts.cast_contacts(candidates, :test_contacts)
+      assert Contacts.get_contacts(:test_contacts) == drawn
+    end
+
     test "holds its draw until the candidate list changes" do
       start()
       candidates = ids(20)

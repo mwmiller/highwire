@@ -106,6 +106,21 @@ defmodule HighWireWeb.TimelineLiveTest do
     assert html =~ "No contacts yet"
   end
 
+  test "the contacts rail offers a shuffle once contacts exist", %{conn: conn} do
+    {:ok, view, html} = live(conn, "/")
+    refute html =~ ~s(phx-click="shuffle-contacts")
+
+    payload = %{
+      feed_payload([])
+      | self_id: "@me=.ed25519",
+        follows: ["@me=.ed25519", "@alice=.ed25519"],
+        contacts: ["@alice=.ed25519"]
+    }
+
+    html = notify(view, payload)
+    assert html =~ ~s(phx-click="shuffle-contacts")
+  end
+
   test "the rail shows Whom to follow when a payload carries suggestions", %{conn: conn} do
     {:ok, view, html} = live(conn, "/")
     # the section keeps its heading when there is nothing to offer yet

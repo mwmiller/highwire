@@ -553,6 +553,10 @@ defmodule HighWireWeb.TimelineLive do
     {:noreply, assign(socket, contacts_expanded: !socket.assigns.contacts_expanded)}
   end
 
+  def handle_event("shuffle-contacts", _params, socket) do
+    {:noreply, assign(socket, :sidebar_contacts, Timeline.shuffle_contacts())}
+  end
+
   # Ranking runs in HighWire.Suggester off-process and comes back over
   # the next payload broadcast, so there is no round trip for the click
   # itself to wait in: the press is answered by taking the hold. It
@@ -1605,8 +1609,18 @@ defmodule HighWireWeb.TimelineLive do
       <:rail>
         <h1 class="sr-only">Timeline</h1>
 
-        <div class="px-4 pb-1 pt-5 text-[11px] uppercase tracking-wider text-faint">
-          Contacts
+        <div class="flex items-center justify-between px-4 pb-1 pt-5">
+          <span class="text-[11px] uppercase tracking-wider text-faint">Contacts</span>
+          <button
+            :if={@all_contacts != []}
+            type="button"
+            phx-click="shuffle-contacts"
+            title="Pick a new set of contacts"
+            aria-label="Pick a new set of contacts"
+            class="text-[11px] text-faint transition hover:text-paper"
+          >
+            Shuffle
+          </button>
         </div>
         <div class="pb-4">
           <p :if={@sidebar_contacts == []} class="px-4 py-1 text-xs italic text-faint">
