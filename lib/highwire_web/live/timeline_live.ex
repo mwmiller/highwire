@@ -1612,14 +1612,14 @@ defmodule HighWireWeb.TimelineLive do
         <div class="flex items-center justify-between px-4 pb-1 pt-5">
           <span class="text-[11px] uppercase tracking-wider text-faint">Contacts</span>
           <button
-            :if={@all_contacts != []}
+            :if={length(@all_contacts) > @max_sidebar_contacts}
             type="button"
-            phx-click="shuffle-contacts"
-            title="Pick a new set of contacts"
-            aria-label="Pick a new set of contacts"
+            phx-click="toggle-contacts"
+            title={if @contacts_expanded, do: "Show fewer contacts", else: "Show all contacts"}
+            aria-label={if @contacts_expanded, do: "Show fewer contacts", else: "Show all contacts"}
             class="text-[11px] text-faint transition hover:text-paper"
           >
-            Shuffle
+            {if @contacts_expanded, do: "Fewer", else: "All"}
           </button>
         </div>
         <div class="pb-4">
@@ -1641,12 +1641,14 @@ defmodule HighWireWeb.TimelineLive do
             <Relationship.badge standing={Map.get(@relationships, c)} class="ml-auto" />
           </.link>
           <button
-            :if={length(@all_contacts) > @max_sidebar_contacts}
+            :if={@all_contacts != []}
             type="button"
-            phx-click="toggle-contacts"
+            phx-click="shuffle-contacts"
+            title="Pick a new set of contacts"
+            aria-label="Pick a new set of contacts"
             class="w-full px-4 py-1 text-left text-[11px] text-faint transition hover:bg-raised hover:text-paper"
           >
-            {if @contacts_expanded, do: "Show fewer", else: "Show all"}
+            Shuffle
           </button>
         </div>
 

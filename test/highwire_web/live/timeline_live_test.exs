@@ -193,16 +193,16 @@ defmodule HighWireWeb.TimelineLiveTest do
     html = notify(view, feed_payload([], follows: follows, contacts: contacts))
 
     # The collapsed rail shows the draw; the rest wait behind the toggle.
-    assert html =~ "Show all"
+    assert html =~ ~r/>\s*All\s*</
     assert count_visible_contacts(html, follows) == 7
 
     html = render_click(view, "toggle-contacts", %{})
     assert html =~ "contact20"
-    assert html =~ "Show fewer"
+    assert html =~ ~r/>\s*Fewer\s*</
     assert count_visible_contacts(html, follows) == 20
 
     html = render_click(view, "toggle-contacts", %{})
-    assert html =~ "Show all"
+    assert html =~ ~r/>\s*All\s*</
     assert count_visible_contacts(html, follows) == 7
   end
 
