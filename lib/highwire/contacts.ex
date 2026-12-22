@@ -52,6 +52,19 @@ defmodule HighWire.Contacts do
     end
   end
 
+  @doc """
+  Start from the last session's draw so a boot shows the same faces while
+  the engine connects; the first candidate list the engine names then
+  matches and the draw holds.
+  """
+  @spec seed([String.t()], [String.t()], GenServer.server()) :: :ok
+  def seed(candidates, selected, server \\ __MODULE__) do
+    case GenServer.whereis(server) do
+      nil -> :ok
+      pid -> GenServer.call(pid, {:seed, List.wrap(candidates), List.wrap(selected)})
+    end
+  end
+
   @impl true
   def init(_opts), do: {:ok, %{all: nil, selected: []}}
 
@@ -59,6 +72,15 @@ defmodule HighWire.Contacts do
   def handle_call(:contacts, _from, state) do
     {:reply, sort_by_alias(state.selected), state}
   end
+
+  def handle_call({:seed, candidates, selected}, _from, %{all: nil} = state) do
+    candidates = Enum.uniq(candidates)
+    selected = selected |> Enum.uniq() |> Enum.filter(&(&1 in candidates))
+    selected = if selected == [], do: draw(candidates), else: selected
+    {:reply, :ok, %{state | all: candidates, selected: selected}}
+  end
+
+  def handle_call({:seed, _candidates, _selected}, _from, state), do: {:reply, :ok, state}
 
   # Same follow list as last time — nothing has changed, so the draw
   # holds. Only a real edit redraws it.

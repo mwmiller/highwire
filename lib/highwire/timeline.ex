@@ -1160,9 +1160,11 @@ defmodule HighWire.Timeline do
       # A new session opens on the feed the last one closed: with the
       # cached first screen in hand the first mount draws rows, names
       # and avatars while the engine connects, and the window's first
-      # payload replaces them wholesale.
+      # payload replaces them wholesale. The saved rail draw is seeded
+      # so the first candidate list matches it and the contacts hold,
+      # and the suggestion cache shows the last known rows meanwhile.
       send(self(), :connect)
-      {:ok, %{state | messages: cached_messages() || state.messages}}
+      {:ok, %{state | messages: cached_screen(state) || state.messages}}
     else
       {:ok, %{state | status: :disabled}}
     end
@@ -4126,6 +4128,28 @@ defmodule HighWire.Timeline do
     state = cache_payload(state, payload)
     state = %{state | status: :ok, pending: %{}, done_count: 0}
     kick_profile_fetch(state, missing, base, post_refs)
+  end
+
+  # The cached payload with the rail seeded from it: the contacts draw is
+  # offered its old candidate list so the engine's matching list keeps it,
+  # and the saved suggestions ride along while connecting.
+  defp cached_screen(state) do
+    case cached_messages() do
+      nil ->
+        nil
+
+      payload ->
+        follows = Map.get(payload, :follows, [])
+        self_id = Map.get(payload, :self_id)
+
+        Contacts.seed(
+          Enum.reject(follows, &(&1 == self_id)),
+          Map.get(payload, :contacts, [])
+        )
+
+        suggestions = Enum.reject(state.suggestions, &(&1["id"] in follows))
+        Map.put(payload, :suggestions, suggestions)
+    end
   end
 
   # The feed the last session closed on, when it was this identity's:

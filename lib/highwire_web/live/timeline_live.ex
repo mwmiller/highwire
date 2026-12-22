@@ -217,8 +217,8 @@ defmodule HighWireWeb.TimelineLive do
   end
 
   # A boot that keeps failing is otherwise indistinguishable from one
-  # that is nearly done: both read as "Connecting…". The answer is
-  # reported once the sidecar has been trying for longer than a start
+  # that is nearly done: both read as loading the full feed. The answer
+  # is reported once the sidecar has been trying for longer than a start
   # plausibly takes, with the restart beside it.
   def handle_info({:engine_restarted, result}, socket) do
     Logger.info("timeline: engine restart asked for: #{inspect(result)}")
@@ -1928,7 +1928,7 @@ defmodule HighWireWeb.TimelineLive do
             </form>
 
             <p :if={@status == :connecting} class="px-4 py-3 text-sm text-info">
-              Connecting…
+              Loading full feed…
             </p>
             <p :if={@status == :loading} class="px-4 py-3 text-sm text-info">
               Loading feeds…

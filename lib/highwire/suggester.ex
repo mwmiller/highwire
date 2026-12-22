@@ -207,7 +207,19 @@ defmodule HighWire.Suggester do
   defp maybe_rank(%{task_ref: ref} = state) when is_reference(ref), do: state
   defp maybe_rank(%{pending: nil} = state), do: state
   defp maybe_rank(%{pending: inputs, ranked: inputs} = state), do: %{state | pending: nil}
-  defp maybe_rank(%{pending: inputs} = state), do: rank_now(%{state | pending: nil}, inputs)
+
+  defp maybe_rank(%{pending: inputs} = state) do
+    state = %{state | pending: nil}
+
+    # The rows loaded from disk stay on screen through the first ranking,
+    # which fills the reserve instead of swapping in a fresh shuffle. A
+    # changed snapshot later serves its new rows as usual.
+    if state.ranked == nil and state.rows != [] do
+      refill(%{state | ranked: inputs})
+    else
+      rank_now(state, inputs)
+    end
+  end
 
   # A refresh consumes the head of the reserve; anything that lands
   # afterwards appends to the tail. Keep only the newest few, or the

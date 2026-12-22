@@ -37,6 +37,26 @@ defmodule HighWire.ContactsTest do
       assert Enum.sort(Contacts.get_contacts(:test_contacts)) == Enum.sort(candidates)
     end
 
+    test "keeps the seeded draw while the candidate list is the same" do
+      start()
+      candidates = ids(20)
+      saved = Enum.take(candidates, 3)
+
+      Contacts.seed(candidates, saved, :test_contacts)
+      assert Enum.sort(Contacts.get_contacts(:test_contacts)) == Enum.sort(saved)
+
+      # The engine naming the same follow list does not redraw.
+      Contacts.cast_contacts(candidates, :test_contacts)
+      assert Enum.sort(Contacts.get_contacts(:test_contacts)) == Enum.sort(saved)
+
+      others = for i <- 21..40, do: "@feed#{i}=.ed25519"
+      Contacts.cast_contacts(others, :test_contacts)
+      redrawn = Contacts.get_contacts(:test_contacts)
+
+      assert length(redrawn) == 7
+      assert Enum.all?(redrawn, &(&1 in others))
+    end
+
     test "holds its draw until the candidate list changes" do
       start()
       candidates = ids(20)

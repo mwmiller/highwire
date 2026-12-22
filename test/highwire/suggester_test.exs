@@ -62,6 +62,35 @@ defmodule HighWire.SuggesterTest do
              ]
     end
 
+    test "keeps the persisted rows on screen while the first ranking runs" do
+      cache = tmp_cache_path()
+      saved = [%{"id" => "@saved=.ed25519", "followers" => 5}]
+      File.write!(cache, Jason.encode!(saved))
+      start(cache)
+
+      contacts = [follow(@xxx, @a)]
+      Suggester.cast_inputs(contacts, [@me, @xxx], @me, nil, MapSet.new(), :test_suggester)
+
+      assert wait_until(fn -> :sys.get_state(:test_suggester).task_ref == nil end)
+      assert Suggester.get_suggestions(:test_suggester) == saved
+
+      # A changed snapshot serves its new rows as usual.
+      Suggester.cast_inputs(
+        contacts,
+        [@me, @xxx],
+        @me,
+        MapSet.new([@a]),
+        MapSet.new(),
+        :test_suggester
+      )
+
+      assert wait_until(fn ->
+               Suggester.get_suggestions(:test_suggester) == [
+                 %{"id" => @a, "followers" => 1}
+               ]
+             end)
+    end
+
     test "ranks handed inputs and writes the result to the disk cache" do
       cache = tmp_cache_path()
       start(cache)
