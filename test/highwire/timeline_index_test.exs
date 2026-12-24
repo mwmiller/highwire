@@ -42,11 +42,11 @@ defmodule HighWire.TimelineIndexTest do
         "key" => key,
         "timestamp" => now,
         "value" => %{
-          "author" => "@cache-a.ed25519",
+          "author" => "@cachea.ed25519",
           "timestamp" => now,
           "content" => %{
             "type" => "contact",
-            "contact" => "@cache-b.ed25519",
+            "contact" => "@cacheb.ed25519",
             "following" => true
           }
         }
@@ -80,10 +80,10 @@ defmodule HighWire.TimelineIndexTest do
       converged = ContactCache.load()
 
       assert MapSet.member?(converged.keys, key)
-      assert MapSet.member?(converged.edges, {"@cache-a.ed25519", "@cache-b.ed25519"})
+      assert MapSet.member?(converged.edges, {"@cachea.ed25519", "@cacheb.ed25519"})
 
-      assert [%{contacts: ["@cache-b.ed25519"], action: :followed}] =
-               converged.groups[{"@cache-a.ed25519", :followed}]
+      assert [%{contacts: ["@cacheb.ed25519"], action: :followed}] =
+               converged.groups[{"@cachea.ed25519", :followed}]
     end
 
     test "the drain starts from the last message it folded" do
@@ -133,15 +133,15 @@ defmodule HighWire.TimelineIndexTest do
       spate = %{
         key: key,
         anchor_ts: 10,
-        author: "@seed-a.ed25519",
+        author: "@seeda.ed25519",
         action: :followed,
-        contacts: ["@seed-b.ed25519"],
+        contacts: ["@seedb.ed25519"],
         oldest_ts: 10
       }
 
       :ok = ContactCache.put_keys([key])
-      :ok = ContactCache.put_edges([{"@seed-a.ed25519", "@seed-b.ed25519"}])
-      :ok = ContactCache.put_groups([{{"@seed-a.ed25519", :followed}, [spate]}])
+      :ok = ContactCache.put_edges([{"@seeda.ed25519", "@seedb.ed25519"}])
+      :ok = ContactCache.put_groups([{{"@seeda.ed25519", :followed}, [spate]}])
 
       :ok = Supervisor.terminate_child(HighWire.Supervisor, Timeline)
       {:ok, _pid} = Supervisor.restart_child(HighWire.Supervisor, Timeline)
@@ -149,8 +149,8 @@ defmodule HighWire.TimelineIndexTest do
       state = await_contact_cache()
 
       assert MapSet.member?(state.contact_keys, key)
-      assert MapSet.member?(state.contact_edges, {"@seed-a.ed25519", "@seed-b.ed25519"})
-      assert state.collapsed_contacts.rows[{"@seed-a.ed25519", :followed}] == [spate]
+      assert MapSet.member?(state.contact_edges, {"@seeda.ed25519", "@seedb.ed25519"})
+      assert state.collapsed_contacts.rows[{"@seeda.ed25519", :followed}] == [spate]
     end
   end
 

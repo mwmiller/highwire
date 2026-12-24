@@ -87,14 +87,19 @@ defmodule HighWire.ContactCache do
 
   def handle_call({:edges, edges}, _from, state) do
     rows =
-      for {from, to} <- edges, is_binary(from) and is_binary(to), do: {{:edge, from, to}, true}
+      for {from, to} <- edges,
+          is_binary(from) and is_binary(to),
+          HighWire.FeedId.valid?(from) and HighWire.FeedId.valid?(to),
+          do: {{:edge, from, to}, true}
 
     store(state, rows)
     {:reply, :ok, state}
   end
 
   def handle_call({:groups, groups}, _from, state) do
-    rows = for {group, spates} <- groups, do: {{:group, group}, spates}
+    rows =
+      for {group, spates} <- groups, do: {{:group, group}, filter_spates(spates)}
+
     store(state, rows)
     {:reply, :ok, state}
   end
@@ -139,10 +144,14 @@ defmodule HighWire.ContactCache do
           %{acc | keys: MapSet.put(acc.keys, key)}
 
         {{:edge, from, to}, _}, acc when is_binary(from) and is_binary(to) ->
-          %{acc | edges: MapSet.put(acc.edges, {from, to})}
+          if HighWire.FeedId.valid?(from) and HighWire.FeedId.valid?(to) do
+            %{acc | edges: MapSet.put(acc.edges, {from, to})}
+          else
+            acc
+          end
 
         {{:group, group}, spates}, acc when is_list(spates) ->
-          %{acc | groups: Map.put(acc.groups, group, spates)}
+          %{acc | groups: Map.put(acc.groups, group, filter_spates(spates))}
 
         _entry, acc ->
           acc
@@ -153,6 +162,18 @@ defmodule HighWire.ContactCache do
   rescue
     ArgumentError -> empty()
   end
+
+  defp filter_spates(spates) when is_list(spates) do
+    Enum.map(spates, fn
+      %{contacts: contacts} = spate when is_list(contacts) ->
+        %{spate | contacts: Enum.filter(contacts, &HighWire.FeedId.valid?/1)}
+
+      other ->
+        other
+    end)
+  end
+
+  defp filter_spates(spates), do: spates
 
   defp store(_state, []), do: :ok
   defp store(%{open?: false}, _rows), do: :ok

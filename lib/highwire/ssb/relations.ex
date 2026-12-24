@@ -159,25 +159,29 @@ defmodule HighWire.SSB.Relations do
 
     case content["contact"] do
       contact when is_binary(contact) ->
-        ts = timestamp(msg)
-        key = {author, contact}
+        if HighWire.FeedId.valid?(contact) do
+          ts = timestamp(msg)
+          key = {author, contact}
 
-        before = row(key)
+          before = row(key)
 
-        row =
-          before
-          |> named(:following, content["following"], ts)
-          |> named(:blocking, content["blocking"], ts)
+          row =
+            before
+            |> named(:following, content["following"], ts)
+            |> named(:blocking, content["blocking"], ts)
 
-        # The same row under both keys: one read walks the feed's own
-        # edges, the other walks the edges aimed at it.
-        true = :ets.insert(ensure_table(@table), {key, row})
-        true = :ets.insert(ensure_table(@incoming), {{contact, author}, row})
+          # The same row under both keys: one read walks the feed's own
+          # edges, the other walks the edges aimed at it.
+          true = :ets.insert(ensure_table(@table), {key, row})
+          true = :ets.insert(ensure_table(@incoming), {{contact, author}, row})
 
-        # An edit that moves no edge is already on disk; only the row a
-        # fold changed is written, so a replayed page costs nothing.
-        if row != before, do: persist([{key, row}])
-        :ok
+          # An edit that moves no edge is already on disk; only the row a
+          # fold changed is written, so a replayed page costs nothing.
+          if row != before, do: persist([{key, row}])
+          :ok
+        else
+          :ok
+        end
 
       _ ->
         :ok
@@ -487,8 +491,11 @@ defmodule HighWire.SSB.Relations do
     :dets.foldl(
       fn
         {{author, contact}, row}, acc when is_binary(author) and is_binary(contact) ->
-          true = :ets.insert(@table, {{author, contact}, row})
-          true = :ets.insert(@incoming, {{contact, author}, row})
+          if HighWire.FeedId.valid?(contact) do
+            true = :ets.insert(@table, {{author, contact}, row})
+            true = :ets.insert(@incoming, {{contact, author}, row})
+          end
+
           acc
 
         _entry, acc ->

@@ -65,6 +65,7 @@ defmodule HighWire.Timeline do
   alias HighWire.ContactCache
   alias HighWire.Contacts
   alias HighWire.CountWords
+  alias HighWire.FeedId
 
   alias HighWire.SSB.{
     Client,
@@ -3339,10 +3340,19 @@ defmodule HighWire.Timeline do
   # read as a follow, and unblocking must not mint one.
   defp merge_contacts(graph, follows, blocked) do
     Enum.reduce(graph, {follows, blocked}, fn
-      {id, true}, {f, b} when is_binary(id) -> {[id | f], List.delete(b, id)}
-      {id, false}, {f, b} when is_binary(id) -> {List.delete(f, id), [id | b]}
-      {id, _neither}, {f, b} when is_binary(id) -> {List.delete(f, id), List.delete(b, id)}
-      _other, acc -> acc
+      {id, state}, {f, b} when is_binary(id) ->
+        if FeedId.valid?(id) do
+          case state do
+            true -> {[id | f], List.delete(b, id)}
+            false -> {List.delete(f, id), [id | b]}
+            _neither -> {List.delete(f, id), List.delete(b, id)}
+          end
+        else
+          {f, b}
+        end
+
+      _other, acc ->
+        acc
     end)
   end
 
@@ -5043,7 +5053,8 @@ defmodule HighWire.Timeline do
 
       with true <- c["following"] == true,
            from when is_binary(from) <- value["author"],
-           to when is_binary(to) <- c["contact"] do
+           to when is_binary(to) <- c["contact"],
+           true <- FeedId.valid?(to) do
         MapSet.put(acc, {from, to})
       else
         _ -> acc
@@ -5133,7 +5144,8 @@ defmodule HighWire.Timeline do
   defp group_contacts(msgs) do
     msgs
     |> Enum.filter(fn msg ->
-      is_binary(msg["value"]["author"]) and is_binary(content(msg)["contact"])
+      contact = content(msg)["contact"]
+      is_binary(msg["value"]["author"]) and is_binary(contact) and FeedId.valid?(contact)
     end)
     |> Enum.group_by(fn msg -> {msg["value"]["author"], contact_action(content(msg))} end)
   end

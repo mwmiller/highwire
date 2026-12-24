@@ -31,7 +31,7 @@ defmodule HighWire.SSB.RelationsPersistenceTest do
   end
 
   defp feed,
-    do: "@" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false) <> "=.ed25519"
+    do: "@" <> Base.encode64(:crypto.strong_rand_bytes(32)) <> ".ed25519"
 
   defp contact(author, contact, fields, ts) do
     %{
