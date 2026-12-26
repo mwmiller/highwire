@@ -171,6 +171,14 @@ fn sweep_sidecar_engine() {
 const BACKEND_URL: &str = "http://localhost:24042";
 const BACKEND_ADDR: &str = "127.0.0.1:24042";
 
+// The dashboard is its own document with its own scripts, so the page that
+// listens for the navigate event is not there. A page under this path takes
+// its target as a full load instead.
+fn on_dashboard(url: &tauri::Url) -> bool {
+    let path = url.path();
+    path == "/dashboard" || path.starts_with("/dashboard/")
+}
+
 fn build_menu(app: &tauri::App) -> tauri::Result<()> {
     let handle = app.handle();
 
@@ -569,7 +577,15 @@ pub fn run() {
             // holds beside it survive the trip. Dashboard keeps a full load
             // because it belongs to its own live session.
             let navigate = |path: &str| {
-                let _ = app.emit("app://navigate", path);
+                let Some(window) = app.get_webview_window("main") else {
+                    return;
+                };
+
+                if window.url().map(|url| on_dashboard(&url)).unwrap_or(false) {
+                    let _ = window.eval(&format!("window.location.href = \"{}\"", path));
+                } else {
+                    let _ = app.emit("app://navigate", path);
+                }
             };
             match event.id().as_ref() {
                 "timeline" => navigate("/"),
@@ -640,6 +656,18 @@ mod tests {
             super::macos_bundle(std::path::Path::new("/tmp/highwire")),
             None
         );
+    }
+
+    #[test]
+    fn recognizes_dashboard_pages() {
+        let url = |s: &str| s.parse::<tauri::Url>().unwrap();
+
+        assert!(super::on_dashboard(&url("http://localhost:24042/dashboard")));
+        assert!(super::on_dashboard(&url(
+            "http://localhost:24042/dashboard/highwire"
+        )));
+        assert!(!super::on_dashboard(&url("http://localhost:24042/")));
+        assert!(!super::on_dashboard(&url("http://localhost:24042/dashboards")));
     }
 
     #[test]
