@@ -145,6 +145,12 @@ defmodule HighWireWeb.PostLive do
           # What went out, so its own late echo can be told from a draft.
           sent = String.trim(socket.assigns.reply_body)
 
+          # The publish's own broadcast can beat the engine's thread view:
+          # a read taken then does not carry this reply, and the next feed
+          # reload may match the payload already sent, so nothing reads the
+          # thread again. Read it here with the key remembered, so a read
+          # that is still behind keeps the thread and retries until it
+          # carries the reply.
           socket
           |> assign(
             reply_body: "",
@@ -155,6 +161,7 @@ defmodule HighWireWeb.PostLive do
           )
           |> remember_sent(key)
           |> clear_reply()
+          |> reload()
 
         {:error, reason} ->
           assign(socket, reply_error: reply_error(reason))

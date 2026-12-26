@@ -145,7 +145,7 @@ defmodule HighWireWeb.PostLiveTest do
                {root, [sent], false, false}
     end
 
-    test "is remembered when the engine takes it", %{conn: conn} do
+    test "is remembered and re-read when the engine takes it", %{conn: conn} do
       key = Base.url_encode64("%sent-remember=.sha256", padding: false)
       {:ok, view, _html} = live(conn, "/post/" <> key)
       seed_thread(view, msg(@alice, key, "the post"), [])
@@ -153,8 +153,12 @@ defmodule HighWireWeb.PostLiveTest do
       send(view.pid, {:reply_done, {:ok, "%sent-remember-answer=.sha256"}})
       _ = render(view)
 
-      assert :sys.get_state(view.pid).socket.assigns.sent_keys ==
-               ["%sent-remember-answer=.sha256"]
+      assigns = :sys.get_state(view.pid).socket.assigns
+      assert assigns.sent_keys == ["%sent-remember-answer=.sha256"]
+      # The reply is remembered and the page reads the thread at once. A
+      # read that does not carry it yet leaves a retry armed instead of
+      # waiting on a broadcast that may never come.
+      assert is_reference(assigns.thread_retry)
     end
 
     test "is let go of once its hold runs out", %{conn: conn} do

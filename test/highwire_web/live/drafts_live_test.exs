@@ -69,6 +69,11 @@ defmodule HighWireWeb.DraftsLiveTest do
     assert Drafts.get(@me, Drafts.reply_key(key)) == nil
     refute html =~ "the answer"
 
+    # The reply answer reloads the thread. The engine is off here, so its
+    # empty snapshot clears the identity seed_thread supplied; put back the
+    # state a live engine keeps for the next typing.
+    seed_thread(view, key)
+
     # The change event the press's blur leaves behind lands after that
     # answer, still carrying the text that was just sent.
     html = render_change(view, "reply-draft", %{"body" => "the answer"})
@@ -101,6 +106,7 @@ defmodule HighWireWeb.DraftsLiveTest do
 
     assert Drafts.get(@me, Drafts.reply_key(key)) == nil
     refute html =~ "the answer"
+    seed_thread(view, key)
 
     # The late echo carries the posted text, and is still recognised as
     # the words just sent rather than written back as a draft.
