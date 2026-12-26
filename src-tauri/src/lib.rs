@@ -571,34 +571,42 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app, event| {
+            let window = app.get_webview_window("main");
+
+            let load = |path: &str| {
+                if let Some(window) = &window {
+                    let _ = window.eval(&format!("window.location.href = \"{}\"", path));
+                }
+            };
+
             // Menu navigation asks the page to move rather than loading it
             // again: the webview hands the path to LiveView, which swaps the
             // page in place, so the rail, the history and anything the page
             // holds beside it survive the trip. Dashboard keeps a full load
-            // because it belongs to its own live session.
+            // because it belongs to its own live session, and a page on the
+            // dashboard has no listener for the hand-over, so it loads the
+            // target the same way.
             let navigate = |path: &str| {
-                let Some(window) = app.get_webview_window("main") else {
-                    return;
-                };
+                let on_dashboard = window
+                    .as_ref()
+                    .and_then(|window| window.url().ok())
+                    .is_some_and(|url| on_dashboard(&url));
 
-                if window.url().map(|url| on_dashboard(&url)).unwrap_or(false) {
-                    let _ = window.eval(&format!("window.location.href = \"{}\"", path));
+                if on_dashboard {
+                    load(path);
                 } else {
                     let _ = app.emit("app://navigate", path);
                 }
             };
+
             match event.id().as_ref() {
                 "timeline" => navigate("/"),
                 "network" => navigate("/network"),
-                "dashboard" => {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.eval("window.location.href = \"/dashboard\"");
-                    }
-                }
+                "dashboard" => load("/dashboard"),
                 "prefs" => navigate("/settings"),
                 "profile" => navigate("/profile"),
                 "reload" => {
-                    if let Some(window) = app.get_webview_window("main") {
+                    if let Some(window) = &window {
                         let _ = window.reload();
                     }
                 }
