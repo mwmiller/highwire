@@ -158,7 +158,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          vcpkg install libsodium:x64-windows
+          # vcpkg downloads tools and sources over the network; retry the
+          # whole install so a transient download error does not fail the leg.
+          # Stop on vcpkg's own exit code rather than falling through to the
+          # prefix checks, whose "missing header" message would hide the cause.
+          $attempts = 3
+          for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+            vcpkg install libsodium:x64-windows
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { break }
+            if ($attempt -eq $attempts) {
+              Write-Host "::error::vcpkg install libsodium:x64-windows failed after $attempts attempts (exit $code)"
+              exit $code
+            }
+            Write-Host "vcpkg install failed (attempt $attempt of $attempts, exit $code); retrying in 15 seconds."
+            Start-Sleep -Seconds 15
+          }
           # vcpkg guarantees installed/<triplet>/{lib,include}. A
           # recursive search for the import lib can match a buildtrees
           # artifact whose sibling include\ has no sodium.h — use the
