@@ -67,25 +67,54 @@ defmodule HighWireWeb.PostLiveTest do
   end
 
   describe "a thread read that did not finish" do
-    test "keeps the thread already drawn, even when the read names another root" do
-      head = msg(@alice, "%keep-drawn-root=.sha256", "the post")
+    test "is drawn once nothing this page sent is missing" do
       drawn = msg(@alice, "%keep-drawn=.sha256", "already here")
 
       post = %{
-        # A root walk that could not read a parent answers with the message
-        # the path named: the leaf, not the thread's head. That is not a
-        # reason to rebase the page onto the leaf.
-        root: msg(@alice, "%keep-drawn-leaf=.sha256", "the leaf"),
+        root: msg(@alice, "%keep-drawn-root=.sha256", "the post"),
         replies: [drawn],
         focus: nil,
         complete: false
       }
 
-      # The read answered a chain it did not finish. The page keeps what it
-      # shows and asks for the read again, so the reply it is waiting for
-      # appears without waiting on a broadcast that may never come.
-      assert PostLive.thread(post, %{root: head, replies: [drawn]}) ==
-               {head, [drawn], false, true}
+      # The engine cut its view short, and this page waits on nothing it
+      # sent: the read is drawn as it comes, and no timer asks again.
+      assert PostLive.thread(post, %{root: post.root, replies: [drawn]}) ==
+               {post.root, [drawn], false, false}
+    end
+
+    test "that names another root keeps the thread on screen" do
+      root = msg(@alice, "%other-root=.sha256", "the post")
+      drawn = msg(@alice, "%other-root-drawn=.sha256", "already here")
+
+      # A root walk the engine cut short can come back round a reply. The
+      # read names another root, so it is not drawn over the thread the
+      # reader opened, and the page asks again.
+      post = %{
+        root: msg(@alice, "%other-root-walked=.sha256", "a reply, not the root"),
+        replies: [drawn],
+        focus: nil,
+        complete: false
+      }
+
+      assert PostLive.thread(post, %{root: root, replies: [drawn]}) ==
+               {root, [drawn], false, true}
+
+      # Even with no reply drawn yet, the root on screen stands: the read
+      # is not drawn over the page the reader opened.
+      assert PostLive.thread(post, %{root: root, replies: []}) == {root, [], false, true}
+    end
+
+    test "that names another root is drawn when the page has none yet" do
+      post = %{
+        root: msg(@alice, "%other-empty-root=.sha256", "the post"),
+        replies: [],
+        focus: nil,
+        complete: false
+      }
+
+      assert PostLive.thread(post, %{root: nil, replies: []}) ==
+               {post.root, [], false, false}
     end
 
     test "draws the replies it did answer when the page has none yet" do
@@ -99,9 +128,9 @@ defmodule HighWireWeb.PostLiveTest do
       }
 
       # A thread mounted before its read finished has nothing to keep, so
-      # it draws what the read answered and asks again for the rest.
+      # it draws what the read answered.
       assert PostLive.thread(post, %{root: post.root, replies: []}) ==
-               {post.root, [partial], false, true}
+               {post.root, [partial], false, false}
     end
 
     test "a finished read replaces the thread and stops asking" do
@@ -134,6 +163,20 @@ defmodule HighWireWeb.PostLiveTest do
       # rather than taken as the thread.
       assert PostLive.thread(post, %{root: root, replies: [sent], sent_keys: [sent["key"]]}) ==
                {root, [sent], false, true}
+    end
+
+    test "is drawn at once from an unfinished read that carries it" do
+      root = msg(@alice, "%sent-unfinished-root=.sha256", "the post")
+      drawn = msg(@alice, "%sent-unfinished-drawn=.sha256", "already here")
+      sent = msg(@alice, "%sent-unfinished=.sha256", "the answer")
+
+      # The engine ran out of its budget, but the read carries the reply
+      # this page published: it goes on the page now, not after the retry
+      # timer has waited for the view to catch up.
+      post = %{root: root, replies: [drawn, sent], focus: nil, complete: false}
+
+      assert PostLive.thread(post, %{root: root, replies: [drawn], sent_keys: [sent["key"]]}) ==
+               {root, [drawn, sent], false, false}
     end
 
     test "is let go of once a read carries it" do

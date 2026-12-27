@@ -308,38 +308,34 @@ defmodule HighWireWeb.PostLive do
 
   def thread(nil, _assigns), do: {nil, [], true, false}
 
-  # A thread read that has not caught up is not news about this thread: the
-  # engine is folding the reply we just published, or the read model is
-  # between reloads, and drawing what it did answer drops replies already
-  # on screen and seats the rest against a chain it did not finish — the
-  # answer lands at the end of the thread, then jumps under its parent on
-  # the next read. A read is unfinished when the engine says so, and also
-  # when it is complete about the conversation as the view knows it but
-  # lacks the answer this page published: the publish is acked before the
-  # view has folded it in, and a feed that says nothing more would leave
-  # that answer gone until the reader reloaded. Either way, keep the thread
-  # we are showing and ask for the read again; a finished one replaces it.
+  # A read that carries every reply this page sent is the thread, whether
+  # or not the engine's view finished: the answer is on the page at once,
+  # not behind a timer that waits for the view to fold it in.
   #
-  # The read's root is not compared with the drawn one: a root walk that
-  # could not read a parent answers with the message the path named, which
-  # is exactly when the read must not be drawn over the thread on screen.
-  # With nothing drawn there is nothing to keep, and its replies are drawn
-  # as they come.
+  # A page that shows a thread keeps it, and asks again, for two reads:
+  # one short of a reply this page sent, which would take the reader's own
+  # answer off the page, and one that names another root, which would
+  # rebase the page on a key the reader did not open.
   #
   # Public (with @doc false) for direct tests: the decision is pure, and
   # the engine's thread read cannot be made to answer short under test.
   @doc false
   def thread(post, assigns) do
+    root = Map.get(assigns, :root)
     replies = post.replies || []
-    drawn = Map.get(assigns, :replies, [])
-    unsettled? = Map.get(post, :complete, true) == false or missing_sent?(replies, assigns)
+    short? = missing_sent?(replies, assigns)
 
-    if unsettled? and drawn != [] and not is_nil(Map.get(assigns, :root)) do
-      {assigns.root, drawn, false, true}
+    if not is_nil(root) and (short? or other_root?(post.root, root)) do
+      {root, Map.get(assigns, :replies, []), false, true}
     else
-      {post.root, replies, false, unsettled?}
+      {post.root, replies, false, short?}
     end
   end
+
+  # A root walk the engine could not finish answers with the message the
+  # path named, so a read can name another root: drawing it would swap
+  # the thread under the reader.
+  defp other_root?(read_root, drawn_root), do: read_root["key"] != drawn_root["key"]
 
   # A reply this page published that the read has not carried yet.
   defp missing_sent?(replies, assigns) do
