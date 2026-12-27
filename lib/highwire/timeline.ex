@@ -2135,8 +2135,15 @@ defmodule HighWire.Timeline do
 
       named ->
         {root, resolved?} = resolve_root(state, window, key, named)
-        known = [named, root] ++ sent_messages(state, window, root["key"], [named, root], sent)
-        {replies, complete?} = post_replies(state, window, root["key"], known)
+        {replies, complete?} = thread_replies(state.client, window, root["key"])
+
+        # The view's own replies join what this read already holds, so the
+        # sent-key pass neither fetches nor re-adds a reply the thread
+        # carries — a reload reads a thread the view names, and a `get`
+        # per key would be a round trip for a message already in hand.
+        held = [named, root] ++ replies
+        known = held ++ sent_messages(state, window, root["key"], held, sent)
+        replies = post_replies(state, window, root["key"], known, replies)
 
         %{
           root: root,
@@ -2249,22 +2256,31 @@ defmodule HighWire.Timeline do
 
   # The reader's own replies that this read did not carry: each is fetched
   # by key — the `get` the root walk already uses — and kept only when it
-  # is a post that names this thread, so a key from another conversation
-  # never joins the page.
+  # belongs to this thread, so a key from another conversation never joins
+  # the page.
+  #
+  # Membership is decided by `fork_of?/4`, the same test seating uses. A
+  # reply whose `root` names its parent rather than the thread head is in
+  # this thread, but not by root equality; only the chain walk that reads
+  # the parent's own root tells. Nothing may join the page by one test and
+  # then fail another, so both read the same chain: the fetched replies
+  # join the window and the page's known messages in `by_key` before the
+  # filter runs, which is what lets a chain through them reach the head.
   defp sent_messages(state, window, root_key, known, sent) do
     have = MapSet.new(Enum.map(known, & &1["key"]))
 
-    sent
-    |> Enum.filter(&is_binary/1)
-    |> Enum.uniq()
-    |> Enum.reject(&MapSet.member?(have, &1))
-    |> Enum.map(&fetch_msg(state, window, &1))
-    |> Enum.filter(fn m -> is_map(m) and post?(m) and names_thread?(m, root_key) end)
-  end
+    fetched =
+      sent
+      |> Enum.filter(&is_binary/1)
+      |> Enum.uniq()
+      |> Enum.reject(&MapSet.member?(have, &1))
+      |> Enum.map(&fetch_msg(state, window, &1))
+      |> Enum.filter(&(is_map(&1) and post?(&1)))
 
-  defp names_thread?(m, root_key) do
-    c = content(m)
-    c["root"] == root_key or c["fork"] == root_key
+    by_key = Map.new(known ++ window ++ fetched, &{&1["key"], &1})
+    roots = thread_roots(state)
+
+    Enum.filter(fetched, &fork_of?(&1, by_key, root_key, roots))
   end
 
   # `known` is what opening this page already fetched — the message the
@@ -2272,11 +2288,10 @@ defmodule HighWire.Timeline do
   # chain is walked. A nested reply whose parent the window never carried
   # but this page does hold is still part of the thread, and the feed row
   # that promised it must not open on a page without it.
-  defp post_replies(state, window, root_key, known) do
-    {replies, complete?} = thread_replies(state.client, window, root_key)
+  defp post_replies(state, window, root_key, known, replies) do
     chain = Enum.uniq_by(replies ++ known ++ window, & &1["key"])
 
-    {seat_thread(replies, chain, root_key, thread_roots(state), thread_parents(state)), complete?}
+    seat_thread(replies, chain, root_key, thread_roots(state), thread_parents(state))
   end
 
   # The page's replies in the order a reader follows them: a message, then

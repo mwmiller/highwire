@@ -2969,13 +2969,16 @@ defmodule HighWire.TimelineTest do
       @moduledoc false
       use GenServer
 
-      def start(items, bodies), do: GenServer.start_link(__MODULE__, {items, bodies})
+      # `listener`, when given, is told every key a `get` asks for, so a
+      # test can check that a message in hand is never fetched.
+      def start(items, bodies, listener \\ nil),
+        do: GenServer.start_link(__MODULE__, {items, bodies, listener})
 
       @impl true
-      def init({items, bodies}), do: {:ok, {items, bodies}}
+      def init({items, bodies, listener}), do: {:ok, {items, bodies, listener}}
 
       @impl true
-      def handle_call({:stream, name, _args, subscriber}, _from, {items, bodies}) do
+      def handle_call({:stream, name, _args, subscriber}, _from, {items, bodies, listener}) do
         ref = make_ref()
 
         if name == ["patchwork", "thread", "sorted"] do
@@ -2983,21 +2986,23 @@ defmodule HighWire.TimelineTest do
           send(subscriber, {HighWire.SSB.Client, ref, {:item, %{"sync" => true}}})
         end
 
-        {:reply, {:ok, ref}, {items, bodies}}
+        {:reply, {:ok, ref}, {items, bodies, listener}}
       end
 
-      def handle_call({:call, ["get"], [%{"id" => key}]}, _from, {items, bodies}) do
+      def handle_call({:call, ["get"], [%{"id" => key}]}, _from, {items, bodies, listener}) do
+        if is_pid(listener), do: send(listener, {:client_get, key})
+
         reply =
           case Map.fetch(bodies, key) do
             {:ok, value} -> {:ok, value}
             :error -> {:ok, %{"message" => "message not found", "name" => "Error"}}
           end
 
-        {:reply, reply, {items, bodies}}
+        {:reply, reply, {items, bodies, listener}}
       end
 
-      def handle_call({:call, _name, _args}, _from, {items, bodies}) do
-        {:reply, {:error, :methodnotfound}, {items, bodies}}
+      def handle_call({:call, _name, _args}, _from, {items, bodies, listener}) do
+        {:reply, {:error, :methodnotfound}, {items, bodies, listener}}
       end
     end
 
@@ -3039,6 +3044,72 @@ defmodule HighWire.TimelineTest do
 
       assert post.root["key"] == "%r=.sha256"
       assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%sent=.sha256"]
+    end
+
+    test "a sent reply whose root names its parent seats in the thread" do
+      # Some clients put the message being answered in `root` instead of
+      # the thread head. Root equality drops that reply before seating,
+      # so the sent key is tested the way seating tests it: the chain
+      # walk reads the parent's own root and reaches the head.
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      parent =
+        msg("@b=.ed25519", "%a=.sha256", 2_000, %{
+          "type" => "post",
+          "text" => "first",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      sent =
+        msg("@me=.ed25519", "%sent=.sha256", 4_000, %{
+          "type" => "post",
+          "text" => "the answer",
+          "root" => "%a=.sha256",
+          "branch" => ["%a=.sha256"]
+        })
+
+      {:ok, client} = SentClient.start([parent], %{"%sent=.sha256" => sent["value"]})
+      st = %{client: client, messages: %{messages: [root, parent]}}
+
+      {:reply, post, _st} =
+        Timeline.handle_call({:post, "%r=.sha256", ["%sent=.sha256"]}, {self(), make_ref()}, st)
+
+      assert post.root["key"] == "%r=.sha256"
+      assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%sent=.sha256"]
+    end
+
+    test "a reply the thread read already carries is not fetched" do
+      # A reload reads a thread whose view names the page's own reply. A
+      # `get` for that key would be a round trip for a message in hand, so
+      # only keys the read left out are fetched.
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      parent =
+        msg("@b=.ed25519", "%a=.sha256", 2_000, %{
+          "type" => "post",
+          "text" => "first",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      sent =
+        msg("@me=.ed25519", "%sent=.sha256", 4_000, %{
+          "type" => "post",
+          "text" => "the answer",
+          "root" => "%r=.sha256",
+          "branch" => ["%a=.sha256"]
+        })
+
+      {:ok, client} = SentClient.start([parent, sent], %{}, self())
+      st = %{client: client, messages: %{messages: [root, parent]}}
+
+      {:reply, post, _st} =
+        Timeline.handle_call({:post, "%r=.sha256", ["%sent=.sha256"]}, {self(), make_ref()}, st)
+
+      assert post.root["key"] == "%r=.sha256"
+      assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%sent=.sha256"]
+      refute_received {:client_get, "%sent=.sha256"}
     end
 
     test "the window fallback seats forks after the message they answer" do
