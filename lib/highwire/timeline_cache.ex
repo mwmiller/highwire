@@ -88,7 +88,8 @@ defmodule HighWire.TimelineCache do
 
   # What the first render reads: the rows, the profiles they name, the
   # likes and the index the sentences resolve against, the viewer's own
-  # id, and the follows, blocks, and contacts draw the rail reads.
+  # id, the image revision the avatars were drawn at, and the follows,
+  # blocks, and contacts draw the rail reads.
   defp first_screen(payload) do
     %{
       feed: Enum.reject(payload.feed, &private?/1),
@@ -96,6 +97,7 @@ defmodule HighWire.TimelineCache do
       like_counts: Map.get(payload, :like_counts, %{}),
       index: Map.get(payload, :index, %{}),
       self_id: Map.get(payload, :self_id),
+      blob_rev: Map.get(payload, :blob_rev, 0),
       follows: Map.get(payload, :follows, []),
       blocked: Map.get(payload, :blocked, []),
       contacts: Map.get(payload, :contacts, [])

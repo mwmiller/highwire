@@ -4243,7 +4243,20 @@ defmodule HighWire.Timeline do
         )
 
         suggestions = reject_covered(state.suggestions, follows, blocked)
-        %{state | messages: Map.put(payload, :suggestions, suggestions), suggestions: suggestions}
+
+        # The saved screen carries the revision its avatars were drawn
+        # at. A file written before that key was kept carries none, and
+        # the broadcasts built from these messages read one, so it is
+        # filled in here. The counter starts at it, so the first bump of
+        # the session is newer than every avatar already drawn.
+        rev = Map.get(payload, :blob_rev, 0)
+
+        %{
+          state
+          | messages: payload |> Map.put(:suggestions, suggestions) |> Map.put(:blob_rev, rev),
+            suggestions: suggestions,
+            blob_rev: rev
+        }
     end
   end
 

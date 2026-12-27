@@ -10,6 +10,7 @@ defmodule HighWire.TimelineCacheTest do
     like_counts: %{"%feed=.sha256" => 2},
     likes_by: %{"%feed=.sha256" => ["@me=.ed25519"]},
     index: %{"%feed=.sha256" => "@me=.ed25519"},
+    blob_rev: 7,
     follows: ["@me=.ed25519"],
     contacts: ["@peer=.ed25519"],
     self_id: "@me=.ed25519"
@@ -38,6 +39,9 @@ defmodule HighWire.TimelineCacheTest do
     assert cached.profiles == @payload.profiles
     assert cached.like_counts == @payload.like_counts
     assert cached.index == @payload.index
+    # The image revision rides along, so a broadcast built from the first
+    # screen carries one.
+    assert cached.blob_rev == 7
     assert cached.self_id == @payload.self_id
     assert cached.follows == @payload.follows
     assert cached.contacts == @payload.contacts
