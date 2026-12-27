@@ -653,10 +653,17 @@ defmodule HighWire.Timeline do
   is a partial thread: the messages are real, but the chain a reply
   seats against may be missing, so a viewer should keep what it is
   already showing rather than replace it with this.
+
+  `sent` names replies this reader published a moment ago. The engine
+  acks a publish before its thread view (and this process's own feed
+  window) has folded the reply in, so the page that sent one can read a
+  thread without it. Those keys are fetched by key and seated like any
+  other reply, so the answer shows at once instead of waiting on a view
+  that has not caught up.
   """
-  @spec post(binary()) ::
+  @spec post(binary(), [binary()]) ::
           %{root: map(), replies: [map()], focus: binary() | nil, complete: boolean()} | nil
-  def post(key) when is_binary(key) do
+  def post(key, sent \\ []) when is_binary(key) do
     case Process.whereis(__MODULE__) do
       nil ->
         nil
@@ -670,7 +677,7 @@ defmodule HighWire.Timeline do
         case post_context(pid) do
           %{} = model ->
             try do
-              fetch_post(model, key)
+              fetch_post(model, key, sent)
             catch
               _kind, _reason -> nil
             end
@@ -1268,6 +1275,10 @@ defmodule HighWire.Timeline do
 
   def handle_call({:post, key}, _from, state) do
     {:reply, fetch_post(post_model(state), key), state}
+  end
+
+  def handle_call({:post, key, sent}, _from, state) do
+    {:reply, fetch_post(post_model(state), key, sent), state}
   end
 
   def handle_call({:add_blob, bytes}, _from, state) do
@@ -2115,7 +2126,7 @@ defmodule HighWire.Timeline do
   # only holds the boxed form of private messages) plus every reply. A
   # URL may point at a reply whose root is elsewhere; one level of
   # `content.root` resolution lands on the thread root.
-  defp fetch_post(state, key) do
+  defp fetch_post(state, key, sent \\ []) do
     window = post_window(state)
 
     case fetch_msg(state, window, key) do
@@ -2124,7 +2135,8 @@ defmodule HighWire.Timeline do
 
       named ->
         {root, resolved?} = resolve_root(state, window, key, named)
-        {replies, complete?} = post_replies(state, window, root["key"], [named, root])
+        known = [named, root] ++ sent_messages(state, window, root["key"], [named, root], sent)
+        {replies, complete?} = post_replies(state, window, root["key"], known)
 
         %{
           root: root,
@@ -2233,6 +2245,26 @@ defmodule HighWire.Timeline do
       boxed ->
         get_msg(state.client, key) || boxed
     end
+  end
+
+  # The reader's own replies that this read did not carry: each is fetched
+  # by key — the `get` the root walk already uses — and kept only when it
+  # is a post that names this thread, so a key from another conversation
+  # never joins the page.
+  defp sent_messages(state, window, root_key, known, sent) do
+    have = MapSet.new(Enum.map(known, & &1["key"]))
+
+    sent
+    |> Enum.filter(&is_binary/1)
+    |> Enum.uniq()
+    |> Enum.reject(&MapSet.member?(have, &1))
+    |> Enum.map(&fetch_msg(state, window, &1))
+    |> Enum.filter(fn m -> is_map(m) and post?(m) and names_thread?(m, root_key) end)
+  end
+
+  defp names_thread?(m, root_key) do
+    c = content(m)
+    c["root"] == root_key or c["fork"] == root_key
   end
 
   # `known` is what opening this page already fetched — the message the
@@ -2403,16 +2435,23 @@ defmodule HighWire.Timeline do
     budget = if known?, do: @thread_view_wait_ms, else: @thread_view_wait_unknown_ms
 
     case fetch_thread(client, root_key, budget) do
+      # The view named replies: they are the thread, less the head.
       {:ok, list} when list != [] ->
         {Enum.reject(list, &(&1["key"] == root_key)), true}
 
-      # An answer with nothing in it is still an answer: a thread with no
-      # replies has none to seat. Only the window's own replies are worth
-      # waiting on, and a later read can fill those in.
-      {:ok, []} when local == [] ->
-        {[], true}
+      # A view that finished and named nothing answered in full: either the
+      # thread has no replies, or the view does not hold this conversation
+      # and the window's own rows are what there is to seat. Both are
+      # settled. Reading this as unsettled was the inversion: it retried a
+      # view that had already answered, and held the drawn thread for the
+      # whole sent-reply hold, so a reply the window did carry stayed off
+      # the page.
+      {:ok, _none} ->
+        {local, true}
 
-      _ ->
+      # A budget that ran out mid-stream, or a view that would not open:
+      # the window's rows are real, but they are not the whole thread.
+      :unfinished ->
         {local, false}
     end
   end

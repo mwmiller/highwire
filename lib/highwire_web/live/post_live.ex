@@ -209,7 +209,10 @@ defmodule HighWireWeb.PostLive do
 
   defp load(socket, raw_key) do
     {status, payload} = Timeline.snapshot()
-    post = Timeline.post(raw_key)
+    # The replies this page sent ride along: the engine acks a publish
+    # before its thread view has folded the reply in, so the read can
+    # answer short of the answer the reader just sent.
+    post = Timeline.post(raw_key, socket.assigns.sent_keys)
     socket = settle_sent(socket, post)
     {root, replies, not_found, retry?} = thread(post, socket.assigns)
     relationships = relationships(payload, root, replies)

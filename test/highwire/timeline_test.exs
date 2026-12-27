@@ -2963,10 +2963,82 @@ defmodule HighWire.TimelineTest do
       [root, reply, fork, sibling, stranger]
     end
 
+    # Serves the thread view and answers `get` from a map of bodies, so a
+    # reply the view does not carry can still be fetched by its key.
+    defmodule SentClient do
+      @moduledoc false
+      use GenServer
+
+      def start(items, bodies), do: GenServer.start_link(__MODULE__, {items, bodies})
+
+      @impl true
+      def init({items, bodies}), do: {:ok, {items, bodies}}
+
+      @impl true
+      def handle_call({:stream, name, _args, subscriber}, _from, {items, bodies}) do
+        ref = make_ref()
+
+        if name == ["patchwork", "thread", "sorted"] do
+          Enum.each(items, &send(subscriber, {HighWire.SSB.Client, ref, {:item, &1}}))
+          send(subscriber, {HighWire.SSB.Client, ref, {:item, %{"sync" => true}}})
+        end
+
+        {:reply, {:ok, ref}, {items, bodies}}
+      end
+
+      def handle_call({:call, ["get"], [%{"id" => key}]}, _from, {items, bodies}) do
+        reply =
+          case Map.fetch(bodies, key) do
+            {:ok, value} -> {:ok, value}
+            :error -> {:ok, %{"message" => "message not found", "name" => "Error"}}
+          end
+
+        {:reply, reply, {items, bodies}}
+      end
+
+      def handle_call({:call, _name, _args}, _from, {items, bodies}) do
+        {:reply, {:error, :methodnotfound}, {items, bodies}}
+      end
+    end
+
     defp post_call(client, key) do
       st = %{client: client, messages: %{messages: fork_window()}}
       {:reply, post, _st} = Timeline.handle_call({:post, key}, {self(), make_ref()}, st)
       post
+    end
+
+    test "a reply just sent is seated before the view or the window carries it" do
+      # The engine acks a publish before its thread view (and this
+      # process's own window) has folded the reply in, so the page that
+      # just sent it read a thread without it and kept the old thread on
+      # screen until a reload. The page's own key is fetched and seated
+      # under the message it answers, so the answer shows at once.
+      root = msg("@a=.ed25519", "%r=.sha256", 1_000, %{"type" => "post", "text" => "op"})
+
+      parent =
+        msg("@b=.ed25519", "%a=.sha256", 2_000, %{
+          "type" => "post",
+          "text" => "first",
+          "root" => "%r=.sha256",
+          "branch" => ["%r=.sha256"]
+        })
+
+      sent =
+        msg("@me=.ed25519", "%sent=.sha256", 4_000, %{
+          "type" => "post",
+          "text" => "the answer",
+          "root" => "%r=.sha256",
+          "branch" => "%a=.sha256"
+        })
+
+      {:ok, client} = SentClient.start([parent], %{"%sent=.sha256" => sent["value"]})
+      st = %{client: client, messages: %{messages: [root, parent]}}
+
+      {:reply, post, _st} =
+        Timeline.handle_call({:post, "%r=.sha256", ["%sent=.sha256"]}, {self(), make_ref()}, st)
+
+      assert post.root["key"] == "%r=.sha256"
+      assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%sent=.sha256"]
     end
 
     test "the window fallback seats forks after the message they answer" do
@@ -3754,6 +3826,23 @@ defmodule HighWire.TimelineTest do
       assert post.root["key"] == "%r=.sha256"
       assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%f=.sha256", "%s=.sha256"]
       assert us < 2_000_000
+      # A view that never finished is the one case that is unsettled.
+      refute post.complete
+    end
+
+    test "a finished view that names no reply is settled, not unfinished" do
+      # The engine answered in full and named no reply, while the window
+      # holds three. Reading a finished answer with nothing in it as
+      # unsettled is the inversion: it retried a view that had already
+      # answered and held the drawn thread for the whole sent-reply hold,
+      # so a reply the window carried stayed off the page.
+      {:ok, client} = ThreadClient.start([])
+
+      post = post_call(client, "%r=.sha256")
+
+      assert post.root["key"] == "%r=.sha256"
+      assert Enum.map(post.replies, & &1["key"]) == ["%a=.sha256", "%f=.sha256", "%s=.sha256"]
+      assert post.complete
     end
 
     test "a message the path names is the page's focus" do
