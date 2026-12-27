@@ -39,6 +39,14 @@ defmodule HighWireWeb.PostLive do
   @thread_retry_ms 250
   @thread_retry_max_ms 30_000
 
+  # While a reply this page published is still missing, the wait grows by a
+  # small step and stops at one second: the engine folds a reply in within
+  # seconds, and a gap that doubled to half a minute would hold the answer
+  # back as long as the wait. The page looks for it a few times a second
+  # at first and never waits longer than a second.
+  @sent_retry_step_ms 250
+  @sent_retry_max_ms 1_000
+
   # A reply this page published is held until a thread read carries it, but
   # not for the page's whole life: an answer the store never produces would
   # otherwise leave the page asking on its slow timer forever. Three minutes
@@ -280,11 +288,12 @@ defmodule HighWireWeb.PostLive do
     if socket.assigns.thread_retry do
       socket
     else
-      timer = Process.send_after(self(), :retry_thread, socket.assigns.thread_retry_ms)
+      delay = socket.assigns.thread_retry_ms
+      timer = Process.send_after(self(), :retry_thread, delay)
 
       assign(socket,
         thread_retry: timer,
-        thread_retry_ms: min(socket.assigns.thread_retry_ms * 2, @thread_retry_max_ms)
+        thread_retry_ms: next_retry_ms(delay, socket.assigns.sent_keys)
       )
     end
   end
@@ -294,6 +303,13 @@ defmodule HighWireWeb.PostLive do
 
     assign(socket, thread_retry: nil, thread_retry_ms: @thread_retry_ms)
   end
+
+  # A reply this page sent and the reads keep missing is looked for often:
+  # the wait steps up by a quarter second to a one-second ceiling. With
+  # nothing sent, the wait doubles to its own ceiling, so a read that never
+  # finishes stays a slow poll.
+  defp next_retry_ms(delay, []), do: min(delay * 2, @thread_retry_max_ms)
+  defp next_retry_ms(delay, _sent), do: min(delay + @sent_retry_step_ms, @sent_retry_max_ms)
 
   # Timeline.post/1 answers nil both for a key the local store does not
   # hold and for a fetch that failed — its call has a hard timeout and

@@ -204,6 +204,29 @@ defmodule HighWireWeb.PostLiveTest do
       assert is_reference(assigns.thread_retry)
     end
 
+    test "is looked for again within a second, never half a minute", %{conn: conn} do
+      key = Base.url_encode64("%sent-brisk=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+
+      # A reply this page published that no read carries yet.
+      seed_thread(view, msg(@alice, key, "the post"), [],
+        sent_keys: ["%sent-brisk-answer=.sha256"]
+      )
+
+      delays =
+        Enum.map(1..8, fn _ ->
+          send(view.pid, :retry_thread)
+          _ = :sys.get_state(view.pid)
+          :sys.get_state(view.pid).socket.assigns.thread_retry_ms
+        end)
+
+      # The ask comes a few times a second at first, and the wait never
+      # grows past a second: the answer shows as soon as the engine folds
+      # it in, not after a doubling ladder has climbed to half a minute.
+      assert hd(delays) <= 750
+      assert Enum.max(delays) <= 1_000
+    end
+
     test "is let go of once its hold runs out", %{conn: conn} do
       key = Base.url_encode64("%sent-give-up=.sha256", padding: false)
       {:ok, view, _html} = live(conn, "/post/" <> key)
