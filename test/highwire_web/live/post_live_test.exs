@@ -299,6 +299,29 @@ defmodule HighWireWeb.PostLiveTest do
       refute html =~ ~r/disabled=""\s*>\s*Replying…/
     end
 
+    test "a slow store says why the wait is long", %{conn: conn} do
+      key = Base.url_encode64("%reply-slow=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+
+      seed_thread(view, msg(@alice, "%reply-slow=.sha256", "the thing"), [],
+        status: :ok,
+        self_id: "@me=.ed25519",
+        reply_body: "the answer",
+        reply_pending: true
+      )
+
+      # The wait has run on, so the page says why: the store is behind.
+      refute render(view) =~ ~s(id="reply-slow")
+      send(view.pid, :reply_slow)
+      html = render(view)
+
+      assert html =~ ~s(id="reply-status")
+      assert html =~ "The store is slow just now. Your reply is still going out."
+      # The box stays held and read-only, and nothing says the reply failed.
+      assert html =~ ~s(readonly="")
+      refute html =~ "Reply failed."
+    end
+
     test "a reply is what the form posted, not the draft a debounce left behind", %{
       conn: conn
     } do

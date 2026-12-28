@@ -54,6 +54,11 @@ defmodule HighWireWeb.PostLive do
   # that the read's own answer stands.
   @sent_hold_ms 180_000
 
+  # A publish that the store has not answered after this long says so: a
+  # slow store keeps the reply in the box, and a wait with one unchanging
+  # line reads as a page that stopped working.
+  @reply_slow_ms 4_000
+
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(HighWire.PubSub, Timeline.topic())
@@ -76,6 +81,7 @@ defmodule HighWireWeb.PostLive do
        reply_body: "",
        reply_error: nil,
        reply_pending: false,
+       reply_slow: false,
        reply_key: nil,
        reply_focus: false,
        reply_sent: nil,
@@ -175,7 +181,15 @@ defmodule HighWireWeb.PostLive do
           assign(socket, reply_error: reply_error(reason))
       end
 
-    {:noreply, assign(socket, reply_pending: false)}
+    {:noreply, assign(socket, reply_pending: false, reply_slow: false)}
+  end
+
+  # The wait has run long enough to say why: the store is slow, and the
+  # reply is still going out. The box stays held and read-only. A timer
+  # that fires after the answer leaves the note off, and the next press
+  # clears it again.
+  def handle_info(:reply_slow, socket) do
+    {:noreply, assign(socket, reply_slow: socket.assigns.reply_pending)}
   end
 
   # The like itself, behind the filled pill. A refusal re-reads the
@@ -675,7 +689,9 @@ defmodule HighWireWeb.PostLive do
       send(view, {:reply_done, result})
     end)
 
-    assign(socket, reply_pending: true)
+    Process.send_after(self(), :reply_slow, @reply_slow_ms)
+
+    assign(socket, reply_pending: true, reply_slow: false)
   end
 
   defp reply_in_thread?(replies, key), do: Enum.any?(replies, &(&1["key"] == key))
@@ -787,6 +803,12 @@ defmodule HighWireWeb.PostLive do
   end
 
   defp reply_error(:offline), do: "Still connecting. Try again in a moment."
+
+  # The store never answered. The message may still have been appended, so
+  # this does not say the reply failed: the thread re-read says what landed.
+  defp reply_error(:timeout) do
+    "The store did not answer yet. Your reply may still go out. Look at the thread before you send it again."
+  end
 
   defp reply_error({:second_writer, path}),
     do:
@@ -1282,6 +1304,11 @@ defmodule HighWireWeb.PostLive do
               >
                 <span class="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-current"></span>
                 Sending your reply. It stays in the box until it goes through.
+              </p>
+              <%!-- A wait that runs on says why it is long: the store is
+              behind, and the reply is still on its way. --%>
+              <p :if={@reply_slow} id="reply-slow" role="status" class="mt-1 text-xs text-dim">
+                The store is slow just now. Your reply is still going out.
               </p>
               <p
                 id="reply-attach-status"
