@@ -829,14 +829,10 @@ defmodule HighWireWeb.PostLive do
   end
 
   # An engine refusal arrives as the error it built: a map with a
-  # "message". It sends two on publish — an encoded message over its
-  # size cap, and a feed the store holds behind the network — so each
-  # names what stopped it. Any other refusal shows the engine's own
-  # words rather than a sentence that says nothing.
-  defp reply_error(%{"message" => message}) when is_binary(message),
-    do: refusal_note(message)
-
-  defp reply_error(message) when is_binary(message), do: refusal_note(message)
+  # "message". Each refusal names what stopped it, and any other shows the
+  # engine's own words rather than a sentence that says nothing.
+  defp reply_error(%{"message" => message}) when is_binary(message), do: reply_error(message)
+  defp reply_error(message) when is_binary(message), do: Timeline.refusal_note(:reply, message)
 
   defp reply_error({:second_writer, path}),
     do:
@@ -846,19 +842,6 @@ defmodule HighWireWeb.PostLive do
     do: "A private message reaches #{limit} people; this thread has #{count}. Nothing was sent."
 
   defp reply_error(_reason), do: "Reply failed."
-
-  defp refusal_note(message) do
-    cond do
-      String.contains?(message, "must not be larger") ->
-        "This reply is too long for the store. Shorten it and send it again. Nothing was sent."
-
-      String.contains?(message, "publishing is paused") ->
-        "The store has not caught up with your feed. Publishing waits until it does. Nothing was sent."
-
-      true ->
-        message
-    end
-  end
 
   # A private reply that cannot reach every participant is refused at the
   # press, before anything is boxed: the composer says why and the draft
@@ -878,8 +861,12 @@ defmodule HighWireWeb.PostLive do
     do:
       "That like didn't go through: a private message reaches #{limit} people, and this thread has #{count} on it."
 
-  defp like_error(_reason), do: "That like didn't go through. Try again."
+  # A vote the engine refused says what stopped it, in the same words the
+  # reply path uses.
+  defp like_error(%{"message" => message}) when is_binary(message), do: like_error(message)
+  defp like_error(message) when is_binary(message), do: Timeline.refusal_note(:like, message)
 
+  defp like_error(_reason), do: "That like didn't go through. Try again."
   # A thread is private when its root arrived boxed; the badge already
   # keys off the same flag.
   defp private_thread?(%{"value" => %{"private" => true}}), do: true

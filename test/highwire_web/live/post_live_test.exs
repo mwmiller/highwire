@@ -557,6 +557,41 @@ defmodule HighWireWeb.PostLiveTest do
       assert html =~ "the thing"
       refute html =~ "not in the local store"
     end
+
+    test "each engine refusal on a like names what stopped it", %{conn: conn} do
+      key = Base.url_encode64("%like-refusal=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+
+      root = %{
+        "key" => "%like-refusal=.sha256",
+        "value" => %{
+          "author" => @alice,
+          "timestamp" => 1_700_000_000_000,
+          "content" => %{"type" => "post", "text" => "the thing"}
+        }
+      }
+
+      seed_thread(view, root, [])
+
+      for {text, expected} <- [
+            {"encoded message must not be larger than 8192 bytes (this one is 9000)",
+             "the store refused it as too large"},
+            {"this node holds your feed to sequence 3 but it reaches 5 elsewhere; " <>
+               "publishing is paused until it has caught up",
+             "the store has not caught up with your feed"},
+            {"no such feed", "no such feed"}
+          ] do
+        send(
+          view.pid,
+          {:like_done, "%like-refusal=.sha256", {:error, %{"name" => "Error", "message" => text}}}
+        )
+
+        html = render(view)
+
+        assert html =~ expected
+        refute html =~ "That like didn&#39;t go through. Try again."
+      end
+    end
   end
 
   describe "messages without text" do

@@ -1466,8 +1466,12 @@ defmodule HighWireWeb.TimelineLive do
   defp publish_error({:too_many_recipients, count, limit}),
     do: "A private message reaches #{limit} people; this one has #{count}. Nothing was sent."
 
-  defp publish_error(reason) when is_binary(reason), do: reason
-  defp publish_error(%{"message" => msg}) when is_binary(msg), do: msg
+  # An engine refusal on a post says what stopped it, in the same words
+  # the reply and like paths use. Any other reason keeps the engine's own
+  # words rather than a sentence that says nothing.
+  defp publish_error(%{"message" => message}) when is_binary(message), do: publish_error(message)
+  defp publish_error(reason) when is_binary(reason), do: Timeline.refusal_note(:post, reason)
+
   defp publish_error(_reason), do: "Publish failed."
 
   # A like the engine refused is the one action on this page that undoes
@@ -1479,8 +1483,12 @@ defmodule HighWireWeb.TimelineLive do
   defp like_error({:second_writer, path}),
     do: "That like didn't go through: another client is still writing this feed from #{path}."
 
-  defp like_error(_reason), do: "That like didn't go through. Try again."
+  # A vote the engine refused says what stopped it, in the same words the
+  # reply path uses.
+  defp like_error(%{"message" => message}) when is_binary(message), do: like_error(message)
+  defp like_error(message) when is_binary(message), do: Timeline.refusal_note(:like, message)
 
+  defp like_error(_reason), do: "That like didn't go through. Try again."
   # The tail of the feed reads four ways: a page on its way back, more
   # rows still to ask for, a page that failed to come back — which says
   # so and offers the ask by hand — or the true end. A reader used to

@@ -935,6 +935,45 @@ defmodule HighWire.Timeline do
     end)
   end
 
+  @doc """
+  Turns an engine refusal on a publish into words for `what`: `:post`,
+  `:reply` or `:like`.
+
+  The engine sends text, not a code: a message over its size cap, or a
+  feed it holds behind the network. Any other refusal keeps the engine's
+  own words, so a page never shows a sentence that says nothing.
+  """
+  @spec refusal_note(:post | :reply | :like, binary()) :: binary()
+  def refusal_note(:like, message) when is_binary(message) do
+    "That like didn't go through: " <> refusal_detail(message, :like)
+  end
+
+  def refusal_note(what, message) when is_binary(message) do
+    refusal_detail(message, what)
+  end
+
+  defp refusal_detail(message, what) do
+    cond do
+      String.contains?(message, "must not be larger") -> too_large(what)
+      String.contains?(message, "publishing is paused") -> feed_behind(what)
+      true -> message
+    end
+  end
+
+  defp too_large(:like), do: "the store refused it as too large."
+
+  defp too_large(what) do
+    "This #{what} is too long for the store. Shorten it and send it again. Nothing was sent."
+  end
+
+  defp feed_behind(:like) do
+    "the store has not caught up with your feed, and publishing waits until it does."
+  end
+
+  defp feed_behind(_what) do
+    "The store has not caught up with your feed. Publishing waits until it does. Nothing was sent."
+  end
+
   # The two waits a reader feels. The event carries the outcome, not the
   # reason, so the dashboard's tag list stays a short list.
   defp span(event, meta, fun) do

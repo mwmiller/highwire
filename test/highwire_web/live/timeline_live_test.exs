@@ -940,6 +940,72 @@ defmodule HighWireWeb.TimelineLiveTest do
       assert html =~ "That like didn&#39;t go through"
     end
 
+    test "an engine refusal on a like names what stopped it", %{conn: conn} do
+      now = 1_700_000_000_000
+
+      msgs = [
+        ssb_msg("%root-paused.sha256", "@alice=.ed25519", now - 5_000, %{
+          "type" => "post",
+          "text" => "the thing"
+        })
+      ]
+
+      {:ok, view, _html} = live(conn, "/")
+      _html = notify(view, feed_payload(msgs, self_id: "@me=.ed25519"))
+
+      # The store holds the feed behind the network, so it refuses the vote.
+      send(
+        view.pid,
+        {:like_done, "%root-paused.sha256",
+         {:error,
+          %{
+            "name" => "Error",
+            "message" =>
+              "this node holds your feed to sequence 3 but it reaches 5 elsewhere; " <>
+                "publishing is paused until it has caught up"
+          }}}
+      )
+
+      html = render(view)
+
+      assert html =~ "the store has not caught up with your feed"
+      refute html =~ "That like didn&#39;t go through. Try again."
+    end
+
+    test "an engine refusal on a post names what stopped it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      # The store caps the message size, so it refuses the post.
+      send(
+        view.pid,
+        {:publish_done, false,
+         {:error,
+          %{
+            "name" => "Error",
+            "message" => "encoded message must not be larger than ~8 KB (this one is ~9 KB)"
+          }}}
+      )
+
+      html = render(view)
+
+      assert html =~ "This post is too long for the store"
+      refute html =~ "must not be larger"
+
+      # The store holds the feed behind the network, so it refuses the post.
+      send(
+        view.pid,
+        {:publish_done, false,
+         {:error,
+          "this node holds your feed to sequence 3 but it reaches 5 elsewhere; " <>
+            "publishing is paused until it has caught up"}}
+      )
+
+      html = render(view)
+
+      assert html =~ "The store has not caught up with your feed"
+      refute html =~ "publishing is paused"
+    end
+
     test "channel subscriptions say which channel and which way, folded by direction",
          %{conn: conn} do
       now = 1_700_000_000_000
