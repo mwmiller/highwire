@@ -403,15 +403,15 @@ defmodule HighWireWeb.TimelineLiveTest do
       now = 1_700_000_000_000
 
       msgs = [
-        ssb_msg("%root-old.sha256", "@bob:.ed25519", now - 60_000, %{
+        ssb_msg("%root-old.sha256", "@bob=.ed25519", now - 60_000, %{
           "type" => "post",
           "text" => "oldest words"
         }),
         ssb_msg("%follow-dave.sha256", "@alice:.ed25519", now - 2_000, %{
           "type" => "contact",
-          "contact" => "@dave:.ed25519"
+          "contact" => "@dave=.ed25519"
         }),
-        ssb_msg("%root-new.sha256", "@carol:.ed25519", now - 500, %{
+        ssb_msg("%root-new.sha256", "@carol=.ed25519", now - 500, %{
           "type" => "post",
           "text" => "newest words"
         })
@@ -419,7 +419,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       {:ok, view, _html} = live(conn, "/")
       html = notify(view, feed_payload(msgs))
-      dave = URI.encode_www_form("@dave:.ed25519")
+      dave = URI.encode_www_form("@dave=.ed25519")
 
       assert html =~ "followed"
       assert pos(html, "newest words") < pos(html, dave)
@@ -437,13 +437,13 @@ defmodule HighWireWeb.TimelineLiveTest do
         }),
         ssb_msg("%follow-dave.sha256", "@alice:.ed25519", now - 1_000, %{
           "type" => "contact",
-          "contact" => "@dave:.ed25519"
+          "contact" => "@dave=.ed25519"
         })
       ]
 
       {:ok, view, _html} = live(conn, "/")
       html = notify(view, feed_payload(msgs, self_id: me))
-      dave = URI.encode_www_form("@dave:.ed25519")
+      dave = URI.encode_www_form("@dave=.ed25519")
 
       assert html =~ "my own words"
       assert html =~ dave
@@ -482,7 +482,7 @@ defmodule HighWireWeb.TimelineLiveTest do
         for i <- 1..35 do
           ssb_msg("%follow-#{i}.sha256", "@alice:.ed25519", now + i * 60_000, %{
             "type" => "contact",
-            "contact" => "@person#{i}:.ed25519",
+            "contact" => "@person#{i}=.ed25519",
             "following" => true
           })
         end
@@ -502,22 +502,22 @@ defmodule HighWireWeb.TimelineLiveTest do
       msgs = [
         ssb_msg("%follow-dave.sha256", "@alice:.ed25519", now - 2_000, %{
           "type" => "contact",
-          "contact" => "@dave:.ed25519",
+          "contact" => "@dave=.ed25519",
           "following" => true
         }),
         ssb_msg("%block-eve.sha256", "@alice:.ed25519", now - 1_000, %{
           "type" => "contact",
-          "contact" => "@eve:.ed25519",
+          "contact" => "@eve=.ed25519",
           "blocking" => true
         }),
         ssb_msg("%unfollow-frank.sha256", "@alice:.ed25519", now - 500, %{
           "type" => "contact",
-          "contact" => "@frank:.ed25519",
+          "contact" => "@frank=.ed25519",
           "following" => false
         }),
         ssb_msg("%unblock-hank.sha256", "@alice:.ed25519", now - 250, %{
           "type" => "contact",
-          "contact" => "@hank:.ed25519",
+          "contact" => "@hank=.ed25519",
           "blocking" => false
         })
       ]
@@ -531,10 +531,10 @@ defmodule HighWireWeb.TimelineLiveTest do
       assert html =~ "unfollowed"
       assert html =~ "unblocked"
 
-      dave = URI.encode_www_form("@dave:.ed25519")
-      eve = URI.encode_www_form("@eve:.ed25519")
-      frank = URI.encode_www_form("@frank:.ed25519")
-      hank = URI.encode_www_form("@hank:.ed25519")
+      dave = URI.encode_www_form("@dave=.ed25519")
+      eve = URI.encode_www_form("@eve=.ed25519")
+      frank = URI.encode_www_form("@frank=.ed25519")
+      hank = URI.encode_www_form("@hank=.ed25519")
 
       assert html =~ dave
       assert html =~ eve
@@ -559,7 +559,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       unfollow =
         ssb_msg("%unfollow-maya.sha256", "@peter:.ed25519", now, %{
           "type" => "contact",
-          "contact" => "@maya:.ed25519",
+          "contact" => "@maya=.ed25519",
           "following" => false
         })
 
@@ -605,7 +605,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       unfollow =
         ssb_msg("%unfollow-maya.sha256", "@peter:.ed25519", now, %{
           "type" => "contact",
-          "contact" => "@maya:.ed25519",
+          "contact" => "@maya=.ed25519",
           "following" => false
         })
 
@@ -661,7 +661,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       unfollow =
         ssb_msg("%unfollow-maya.sha256", "@peter:.ed25519", now, %{
           "type" => "contact",
-          "contact" => "@maya:.ed25519",
+          "contact" => "@maya=.ed25519",
           "following" => false
         })
 
@@ -714,7 +714,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       unfollow =
         ssb_msg("%unfollow-maya.sha256", "@peter:.ed25519", now, %{
           "type" => "contact",
-          "contact" => "@maya:.ed25519",
+          "contact" => "@maya=.ed25519",
           "following" => false
         })
 
@@ -760,12 +760,12 @@ defmodule HighWireWeb.TimelineLiveTest do
       msgs = [
         ssb_msg("%block-old.sha256", "@alice:.ed25519", now - :timer.hours(48), %{
           "type" => "contact",
-          "contact" => "@eve:.ed25519",
+          "contact" => "@eve=.ed25519",
           "blocking" => true
         }),
         ssb_msg("%block-new.sha256", "@alice:.ed25519", now - 1_000, %{
           "type" => "contact",
-          "contact" => "@frank:.ed25519",
+          "contact" => "@frank=.ed25519",
           "blocking" => true
         })
       ]
@@ -773,8 +773,8 @@ defmodule HighWireWeb.TimelineLiveTest do
       {:ok, view, _html} = live(conn, "/")
       html = notify(view, feed_payload(msgs))
 
-      eve = URI.encode_www_form("@eve:.ed25519")
-      frank = URI.encode_www_form("@frank:.ed25519")
+      eve = URI.encode_www_form("@eve=.ed25519")
+      frank = URI.encode_www_form("@frank=.ed25519")
 
       # two lines, not one row re-counting the older spate — the live
       # spate is anchored at the newest edit and the cooled-off one keeps
@@ -793,20 +793,20 @@ defmodule HighWireWeb.TimelineLiveTest do
       first = [
         ssb_msg("%follow-bob.sha256", "@alice:.ed25519", now - 5_000, %{
           "type" => "contact",
-          "contact" => "@bob:.ed25519"
+          "contact" => "@bob=.ed25519"
         })
       ]
 
       second = [
         ssb_msg("%follow-carol.sha256", "@alice:.ed25519", now - 1_000, %{
           "type" => "contact",
-          "contact" => "@carol:.ed25519"
+          "contact" => "@carol=.ed25519"
         })
       ]
 
       {:ok, view, _html} = live(conn, "/")
-      bob = URI.encode_www_form("@bob:.ed25519")
-      carol = URI.encode_www_form("@carol:.ed25519")
+      bob = URI.encode_www_form("@bob=.ed25519")
+      carol = URI.encode_www_form("@carol=.ed25519")
 
       html = notify(view, feed_payload(first))
       assert html =~ bob
@@ -1001,7 +1001,7 @@ defmodule HighWireWeb.TimelineLiveTest do
         }),
         ssb_msg("%about-bob.sha256", "@alice:.ed25519", now - 500, %{
           "type" => "about",
-          "about" => "@bob:.ed25519",
+          "about" => "@bob=.ed25519",
           "description" => "Bob's bio"
         })
       ]
@@ -1014,7 +1014,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # which is the point. Alice's update is about Alice herself, and a
       # row already names its author, so it reads as her own profile
       # rather than repeating her name.
-      bob = HighWire.Avatar.short_id("@bob:.ed25519")
+      bob = HighWire.Avatar.short_id("@bob=.ed25519")
 
       assert html =~ "set their display name"
       refute html =~ "set #{HighWire.Avatar.short_id("@alice:.ed25519")}"
@@ -1026,7 +1026,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # profile. Both messages here are authored by @alice; the about
       # *subject* (@bob) is named in the sentence but is not the link.
       assert html =~ ~s(href="/profile?id=#{URI.encode_www_form("@alice:.ed25519")}")
-      refute html =~ ~s(href="/profile?id=#{URI.encode_www_form("@bob:.ed25519")}")
+      refute html =~ ~s(href="/profile?id=#{URI.encode_www_form("@bob=.ed25519")}")
     end
 
     test "a post body clamps to four lines and carries an expand toggle", %{conn: conn} do
@@ -1217,7 +1217,7 @@ defmodule HighWireWeb.TimelineLiveTest do
           "revisionRoot" => "%multi-root.sha256",
           "text" => "v2"
         }),
-        ssb_msg("%multi-e2.sha256", "@bob:.ed25519", now - 1_000, %{
+        ssb_msg("%multi-e2.sha256", "@bob=.ed25519", now - 1_000, %{
           "type" => "post-edit",
           "revisionRoot" => "%multi-root.sha256",
           "text" => "v3"
@@ -1228,7 +1228,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       html = notify(view, feed_payload(msgs))
 
       alice = HighWire.Avatar.short_id("@alice:.ed25519")
-      bob = HighWire.Avatar.short_id("@bob:.ed25519")
+      bob = HighWire.Avatar.short_id("@bob=.ed25519")
 
       assert html =~ "v3"
       assert html =~ "edited by #{bob}, #{alice}"
@@ -2395,7 +2395,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # More standalone roots than the tab cap; `words 1` is oldest.
       msgs =
         for i <- 1..(HighWireWeb.TimelineLive.max_tab_rows() + 40) do
-          ssb_msg("%root-#{i}.sha256", "@bob:.ed25519", now - (200 - i) * 1_000, %{
+          ssb_msg("%root-#{i}.sha256", "@bob=.ed25519", now - (200 - i) * 1_000, %{
             "type" => "post",
             "text" => "words #{i}"
           })
@@ -2422,7 +2422,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # exactly `capped` of them, the newest.
       msgs =
         for i <- 1..(capped + 40) do
-          ssb_msg("%root-#{i}.sha256", "@bob:.ed25519", now - (200 - i) * 1_000, %{
+          ssb_msg("%root-#{i}.sha256", "@bob=.ed25519", now - (200 - i) * 1_000, %{
             "type" => "post",
             "text" => "words #{i}"
           })
@@ -2436,7 +2436,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # carried, which is the whole point of scrolling for it.
       older =
         for i <- 1..5 do
-          ssb_msg("%old-#{i}.sha256", "@carol:.ed25519", now - (1_000 + i) * 1_000, %{
+          ssb_msg("%old-#{i}.sha256", "@carol=.ed25519", now - (1_000 + i) * 1_000, %{
             "type" => "post",
             "text" => "deeper #{i}"
           })
@@ -2460,7 +2460,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # could reach.
       deeper =
         for i <- 1..5 do
-          ssb_msg("%deeper-#{i}.sha256", "@carol:.ed25519", now - (2_000 + i) * 1_000, %{
+          ssb_msg("%deeper-#{i}.sha256", "@carol=.ed25519", now - (2_000 + i) * 1_000, %{
             "type" => "post",
             "text" => "ancient #{i}"
           })
@@ -2480,7 +2480,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       msgs =
         for i <- 1..(capped + 5) do
-          ssb_msg("%root-#{i}.sha256", "@bob:.ed25519", now - (200 - i) * 1_000, %{
+          ssb_msg("%root-#{i}.sha256", "@bob=.ed25519", now - (200 - i) * 1_000, %{
             "type" => "post",
             "text" => "words #{i}"
           })
@@ -2492,7 +2492,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # One page arrives, then the request for the next never comes back.
       older =
         for i <- 1..3 do
-          ssb_msg("%old-#{i}.sha256", "@carol:.ed25519", now - (1_000 + i) * 1_000, %{
+          ssb_msg("%old-#{i}.sha256", "@carol=.ed25519", now - (1_000 + i) * 1_000, %{
             "type" => "post",
             "text" => "deeper #{i}"
           })
@@ -2525,7 +2525,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       msgs =
         for i <- 1..3 do
-          ssb_msg("%root-#{i}.sha256", "@bob:.ed25519", now - i * 1_000, %{
+          ssb_msg("%root-#{i}.sha256", "@bob=.ed25519", now - i * 1_000, %{
             "type" => "post",
             "text" => "words #{i}"
           })
@@ -2560,7 +2560,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       msgs =
         for i <- 1..3 do
-          ssb_msg("%root-#{i}.sha256", "@bob:.ed25519", now - i * 1_000, %{
+          ssb_msg("%root-#{i}.sha256", "@bob=.ed25519", now - i * 1_000, %{
             "type" => "post",
             "text" => "words #{i}"
           })
@@ -2614,7 +2614,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       msgs =
         for i <- 1..8 do
-          ssb_msg("%root-#{i}.sha256", "@bob:.ed25519", now - i * 1_000, %{
+          ssb_msg("%root-#{i}.sha256", "@bob=.ed25519", now - i * 1_000, %{
             "type" => "post",
             "text" => "words #{i}"
           })
@@ -2644,7 +2644,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       msgs =
         for i <- 1..8 do
-          ssb_msg("%root-#{i}.sha256", "@bob:.ed25519", now - i * 1_000, %{
+          ssb_msg("%root-#{i}.sha256", "@bob=.ed25519", now - i * 1_000, %{
             "type" => "post",
             "text" => "words #{i}"
           })
@@ -2676,7 +2676,7 @@ defmodule HighWireWeb.TimelineLiveTest do
 
       msgs =
         for i <- 1..8 do
-          ssb_msg("%root-#{i}.sha256", "@bob:.ed25519", now - i * 1_000, %{
+          ssb_msg("%root-#{i}.sha256", "@bob=.ed25519", now - i * 1_000, %{
             "type" => "post",
             "text" => "words #{i}"
           })
