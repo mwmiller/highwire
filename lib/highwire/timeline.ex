@@ -208,6 +208,18 @@ defmodule HighWire.Timeline do
   @latest_retry_ms 1_000
   @latest_retry_max_ms 30_000
 
+  # Every publish is settled by the engine's own word on it, never by a
+  # clock. The message waits here with the caller that asked, leaving the
+  # Timeline free to read pages meanwhile: a publish signs and appends
+  # inside the engine, and its store has one writer — held for as long as a
+  # boot-time view catch-up runs. A measured publish answered about 10s
+  # late, after the reply it named was already in the store, so no clock
+  # may call a slow store a failed reply.
+
+  # The long stop, for an engine that stays up and never answers. The page
+  # is then told the store did not answer, not that the reply failed.
+  @publish_wait_ms 120_000
+
   # A dropped connection fails every stream on it at once, and a reload
   # window opens one createHistoryStream per followed feed — hundreds. The
   # drop is logged once per this window; each stream still clears its ref.
@@ -898,6 +910,11 @@ defmodule HighWire.Timeline do
   message (posts, replies, votes, follows, and the game messages that need a
   shape of their own). Publishing is allowed on every network: the switch
   point is Network, not a policy about who else might write the identity.
+
+  The answer is the engine's own word on the message: a slow store answers
+  late instead of failing (see `@publish_wait_ms`), and only a store that
+  stays silent is reported as `{:error, :timeout}`. A refusal — offline, a
+  second writer, the fork guard — comes back at once.
   """
   @spec publish_content(map()) :: {:ok, binary() | nil} | {:error, term()}
   def publish_content(content) do
@@ -908,7 +925,9 @@ defmodule HighWire.Timeline do
 
         pid ->
           try do
-            GenServer.call(pid, {:publish_content, content}, 12_000)
+            # This budget is the long stop (above) plus room for the
+            # answer to arrive and be settled.
+            GenServer.call(pid, {:publish_content, content}, @publish_wait_ms + 5_000)
           catch
             :exit, _ -> {:error, :offline}
           end
@@ -1048,6 +1067,8 @@ defmodule HighWire.Timeline do
     state = %{
       status: :connecting,
       client: nil,
+      # Publishes the engine has not answered yet (see @publish_wait_ms).
+      publish_waits: %{},
       # The engine's method list and the connection it was read on.
       manifest: nil,
       manifest_client: nil,
@@ -1289,32 +1310,40 @@ defmodule HighWire.Timeline do
   # second writer from forking the feed sits here too: a store another
   # client is still appending to refuses the publish before the engine
   # signs anything.
-  def handle_call({:publish_content, content}, _from, state) do
+  def handle_call({:publish_content, content}, from, state) do
     case SecondWriter.check() do
-      :ok -> publish_to_engine(state, content)
+      :ok -> publish_to_engine(state, content, from)
       {:error, _reason} = error -> {:reply, error, state}
     end
   end
 
-  defp publish_to_engine(state, content) do
+  defp publish_to_engine(state, content, from) do
     with true <- is_pid(state.client),
          true <- Process.alive?(state.client) do
-      case Client.call(state.client, ["publish"], [content], 10_000) do
-        {:ok, %{"key" => key}} when is_binary(key) ->
-          {:reply, {:ok, key}, state |> inject_published(key, content) |> reload_soon()}
-
-        {:ok, _other} ->
-          {:reply, {:ok, nil}, reload_soon(state)}
-
-        {:error, reason} ->
-          {:reply, {:error, reason}, state}
-      end
+      tag = Client.ask(state.client, ["publish"], [content])
+      {:noreply, watch_publish(state, tag, content, from)}
     else
       _ -> {:reply, {:error, :offline}, state}
     end
   catch
     kind, reason -> {:reply, {:error, {kind, reason}}, state}
   end
+
+  # A publish the engine has not answered yet: the message waits here with
+  # the caller to answer, until the engine's word arrives (handle_info) or
+  # the long stop runs out.
+  defp watch_publish(state, tag, content, from) do
+    timer = Process.send_after(self(), {:publish_overdue, tag}, @publish_wait_ms)
+    %{state | publish_waits: Map.put(state.publish_waits, tag, {content, from, timer})}
+  end
+
+  defp settle_publish(state, content, {:ok, %{"key" => key}}) when is_binary(key) do
+    {{:ok, key}, state |> inject_published(key, content) |> reload_soon()}
+  end
+
+  defp settle_publish(state, _content, {:ok, _other}), do: {{:ok, nil}, reload_soon(state)}
+
+  defp settle_publish(state, _content, {:error, reason}), do: {{:error, reason}, state}
 
   # A blob is no use to anyone until the engine holds it, and the engine
   # advertises what it holds: the push tells peers that ask for it that we
@@ -3382,6 +3411,37 @@ defmodule HighWire.Timeline do
       payload = %{state.messages | profiles: profiles}
       broadcast_updated(payload)
       {:noreply, %{state | messages: payload}}
+    end
+  end
+
+  # The engine's word on a publish (see @publish_wait_ms): this is the
+  # answer the composer is waiting on, so it settles into the window and
+  # goes to the page, not into the log. An answer no publish is waiting on
+  # left its caller behind long ago, and there is nothing to settle.
+  def handle_info({tag, reply}, state) when is_reference(tag) do
+    case Map.pop(state.publish_waits, tag) do
+      {nil, _waits} ->
+        {:noreply, state}
+
+      {{content, from, timer}, waits} ->
+        Process.cancel_timer(timer)
+        {answer, state} = settle_publish(%{state | publish_waits: waits}, content, reply)
+        GenServer.reply(from, answer)
+        {:noreply, state}
+    end
+  end
+
+  # The long stop on a publish no engine answered. The page is told the
+  # store did not answer — not that the reply failed — and the thread is
+  # read again, since the message may still have been appended.
+  def handle_info({:publish_overdue, tag}, state) do
+    case Map.pop(state.publish_waits, tag) do
+      {nil, _waits} ->
+        {:noreply, state}
+
+      {{_content, from, _timer}, waits} ->
+        GenServer.reply(from, {:error, :timeout})
+        {:noreply, %{state | publish_waits: waits} |> reload_soon()}
     end
   end
 

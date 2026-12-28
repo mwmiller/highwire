@@ -73,6 +73,18 @@ defmodule HighWire.TimelineTest do
       {:reply, {:ok, %{"key" => "%published=.sha256"}}, {streams, [{["publish"], args} | calls]}}
     end
 
+    # A publish's answer goes back as a message (Client.ask/3): the reply
+    # reaches the caller that asked, whenever the engine sends it.
+    def handle_call({:ask, ["publish"], args, from}, _from, {streams, calls}) do
+      GenServer.reply(from, {:ok, %{"key" => "%published=.sha256"}})
+      {:reply, :ok, {streams, [{["publish"], args} | calls]}}
+    end
+
+    def handle_call({:ask, name, args, from}, _from, {streams, calls}) do
+      GenServer.reply(from, {:ok, nil})
+      {:reply, :ok, {streams, [{name, args} | calls]}}
+    end
+
     def handle_call({:call, name, args}, _from, {streams, calls}) do
       {:reply, {:ok, nil}, {streams, [{name, args} | calls]}}
     end
@@ -4098,6 +4110,18 @@ defmodule HighWire.TimelineTest do
   end
 
   describe "publish ack injects into the window" do
+    # A publish is held until the engine answers, and the answer is what
+    # folds into the window: hand it in and take the state it settled.
+    defp publish_and_settle(state, content) do
+      {:noreply, %{publish_waits: waits} = waiting} =
+        Timeline.handle_call({:publish_content, content}, {self(), make_ref()}, state)
+
+      [{tag, _wait}] = Map.to_list(waits)
+      reply = {:ok, %{"key" => "%published=.sha256"}}
+      {:noreply, settled} = Timeline.handle_info({tag, reply}, waiting)
+      settled
+    end
+
     test "a published vote lands in the payload before any reload" do
       {:ok, client} = FakeClient.start_link(nil)
 
@@ -4116,23 +4140,101 @@ defmodule HighWire.TimelineTest do
         reload_timer: nil,
         pending: %{},
         done_count: 0,
-        profile_fetching?: false
+        profile_fetching?: false,
+        publish_waits: %{}
       }
 
       vote = Timeline.vote_content("%t=.sha256", 1)
+      st2 = publish_and_settle(st, vote)
 
-      {:reply, {:ok, key}, st2} =
-        Timeline.handle_call({:publish_content, vote}, {self(), make_ref()}, st)
-
-      assert is_binary(key)
+      key = "%published=.sha256"
       assert [%{"key" => ^key} | _] = st2.acc
       assert st2.messages.my_likes == ["%t=.sha256"]
       assert st2.messages.like_counts == %{"%t=.sha256" => 1}
       assert st2.messages.likes_by == %{"%t=.sha256" => ["@me=.ed25519"]}
     end
 
-    # Contact rows are built from the store-wide drain's collapse, not
-    # the window — a follow published now would otherwise wait out the
+    # A publish waits for the engine's own word, not for a clock: the
+    # answer settles it into the window and goes to the page, however late.
+    test "an engine answer settles the publish and answers the page" do
+      {:ok, client} = FakeClient.start_link(nil)
+      content = Timeline.vote_content("%t=.sha256", 1)
+      tag = make_ref()
+      tid = make_ref()
+      timer = Process.send_after(self(), :never, 60_000)
+
+      st =
+        %{
+          client: client,
+          self_id: "@me=.ed25519",
+          follows: [],
+          contact_keys: MapSet.new(),
+          contact_edges: MapSet.new(),
+          collapsed_contacts: %{by_group: %{}, rows: %{}},
+          acc: [],
+          messages: %{profiles: %{}},
+          blob_rev: 0,
+          status: :ok,
+          gen: 0,
+          reload_timer: nil,
+          pending: %{},
+          done_count: 0,
+          profile_fetching?: false,
+          publish_waits: %{tag => {content, {self(), tid}, timer}}
+        }
+
+      {:noreply, st2} =
+        Timeline.handle_info({tag, {:ok, %{"key" => "%late=.sha256"}}}, st)
+
+      assert st2.publish_waits == %{}
+      assert [%{"key" => "%late=.sha256"} | _] = st2.acc
+      assert st2.messages.my_likes == ["%t=.sha256"]
+      assert_receive {^tid, {:ok, "%late=.sha256"}}
+    end
+
+    test "a store that never answers is told apart from a failed reply" do
+      {:ok, client} = FakeClient.start_link(nil)
+      content = Timeline.vote_content("%t=.sha256", 1)
+      tag = make_ref()
+      tid = make_ref()
+      timer = Process.send_after(self(), :never, 60_000)
+
+      st = %{
+        client: client,
+        self_id: "@me=.ed25519",
+        follows: [],
+        contact_keys: MapSet.new(),
+        contact_edges: MapSet.new(),
+        collapsed_contacts: %{by_group: %{}, rows: %{}},
+        acc: [],
+        messages: %{profiles: %{}},
+        blob_rev: 0,
+        status: :ok,
+        gen: 0,
+        reload_timer: nil,
+        pending: %{},
+        done_count: 0,
+        profile_fetching?: false,
+        publish_waits: %{tag => {content, {self(), tid}, timer}}
+      }
+
+      {:noreply, st2} = Timeline.handle_info({:publish_overdue, tag}, st)
+
+      assert st2.publish_waits == %{}
+      assert_receive {^tid, {:error, :timeout}}
+    end
+
+    # An answer nobody asked for is not a publish: the page's caller is
+    # gone, and the message it named was already settled.
+    test "an answer with no waiting publish is left alone" do
+      {:ok, client} = FakeClient.start_link(nil)
+      st = %{client: client, acc: [], publish_waits: %{}}
+
+      {:noreply, ^st} = Timeline.handle_info({make_ref(), {:ok, %{"key" => "%x="}}}, st)
+    end
+
+    # Contact rows are built from the store-wide drain's collapse, not the
+    # window — a follow published now would otherwise wait out the
     # drain's next pass (up to 13 minutes, and only while a tab is
     # open) before its row exists at all.
     test "a published follow lands in the contact collapse before any drain" do
@@ -4155,15 +4257,13 @@ defmodule HighWire.TimelineTest do
         reload_timer: nil,
         pending: %{},
         done_count: 0,
-        profile_fetching?: false
+        profile_fetching?: false,
+        publish_waits: %{}
       }
 
       follow = Timeline.contact_content("@ktorn=.ed25519", true)
-
-      {:reply, {:ok, key}, st2} =
-        Timeline.handle_call({:publish_content, follow}, {self(), make_ref()}, st)
-
-      assert is_binary(key)
+      st2 = publish_and_settle(st, follow)
+      key = "%published=.sha256"
       # The collapse holds the row now, not on the drain's next pass.
       assert %{rows: %{{"@me=.ed25519", :followed} => [%{contacts: ["@ktorn=.ed25519"]}]}} =
                st2.collapsed_contacts
@@ -4219,15 +4319,11 @@ defmodule HighWire.TimelineTest do
         reload_timer: nil,
         pending: %{},
         done_count: 0,
-        profile_fetching?: false
+        profile_fetching?: false,
+        publish_waits: %{}
       }
 
-      {:reply, {:ok, _}, st2} =
-        Timeline.handle_call(
-          {:publish_content, Timeline.block_content(peer, true)},
-          {self(), make_ref()},
-          st
-        )
+      st2 = publish_and_settle(st, Timeline.block_content(peer, true))
 
       assert st2.follows == []
       assert st2.blocked == [peer]
@@ -4235,22 +4331,12 @@ defmodule HighWire.TimelineTest do
       # one is: it is not a suggestion the reader still needs.
       assert st2.suggestions == []
 
-      {:reply, {:ok, _}, st3} =
-        Timeline.handle_call(
-          {:publish_content, Timeline.block_content(peer, false)},
-          {self(), make_ref()},
-          st2
-        )
+      st3 = publish_and_settle(st2, Timeline.block_content(peer, false))
 
       assert st3.blocked == []
       assert st3.follows == []
 
-      {:reply, {:ok, _}, st4} =
-        Timeline.handle_call(
-          {:publish_content, Timeline.contact_content(peer, false)},
-          {self(), make_ref()},
-          st
-        )
+      st4 = publish_and_settle(st, Timeline.contact_content(peer, false))
 
       assert st4.follows == []
       assert st4.blocked == []

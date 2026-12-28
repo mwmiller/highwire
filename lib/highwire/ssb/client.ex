@@ -54,6 +54,23 @@ defmodule HighWire.SSB.Client do
     GenServer.call(client, {:call, name, args}, timeout)
   end
 
+  @doc """
+  Opens a sync request whose answer arrives as a message, not as the
+  return value: `{tag, reply}` is delivered to the caller when the
+  engine answers, however late. A dropped connection delivers
+  `{tag, {:error, reason}}` the same way.
+
+  A publish signs and appends inside the engine, and the store can spend
+  longer on that than a caller can afford to wait inline. `call/4` throws
+  a late answer away when its timeout runs out; this keeps it.
+  """
+  @spec ask(pid(), [String.t()], term()) :: reference()
+  def ask(client, name, args) do
+    tag = make_ref()
+    :ok = GenServer.call(client, {:ask, name, args, {self(), tag}})
+    tag
+  end
+
   @spec stream(pid(), [String.t()], term(), pid()) :: {:ok, non_neg_integer()}
   def stream(client, name, args, subscriber \\ self()) do
     GenServer.call(client, {:stream, name, args, subscriber})
@@ -142,9 +159,14 @@ defmodule HighWire.SSB.Client do
 
   @impl true
   def handle_call({:call, name, args}, from, state) do
-    req = next_req_id(state.calls)
-    state = send_packet(state, Muxrpc.encode_request(req, name, args, "sync", 0))
-    {:noreply, Map.put(state, :calls, Map.put(state.calls, req, {:call, from}))}
+    {:noreply, open_call(state, name, args, from)}
+  end
+
+  # The waiter here is `{pid, tag}`, not a `call/4` from: the answer goes
+  # to that caller as a message (see ask/3), and a drop reaches it through
+  # fail_all/2, which knows nothing of the difference.
+  def handle_call({:ask, name, args, waiter}, _from, state) do
+    {:reply, :ok, open_call(state, name, args, waiter)}
   end
 
   def handle_call({:stream, name, args, subscriber}, _from, state) do
@@ -166,6 +188,12 @@ defmodule HighWire.SSB.Client do
       end)
 
     {:noreply, Map.put(state, :calls, Map.put(state.calls, req, {:sink, from}))}
+  end
+
+  defp open_call(state, name, args, waiter) do
+    req = next_req_id(state.calls)
+    state = send_packet(state, Muxrpc.encode_request(req, name, args, "sync", 0))
+    %{state | calls: Map.put(state.calls, req, {:call, waiter})}
   end
 
   @impl true
