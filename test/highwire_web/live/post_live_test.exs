@@ -334,6 +334,33 @@ defmodule HighWireWeb.PostLiveTest do
       refute html =~ "Reply failed."
     end
 
+    test "each engine refusal says what it refused", %{conn: conn} do
+      key = Base.url_encode64("%refusal-root=.sha256", padding: false)
+
+      for {text, expected} <- [
+            {"encoded message must not be larger than 8192 bytes (this one is 9000)",
+             "This reply is too long for the store."},
+            {"this node holds your feed to sequence 3 but it reaches 5 elsewhere; " <>
+               "publishing is paused until it has caught up",
+             "The store has not caught up with your feed."}
+          ] do
+        {:ok, view, _html} = live(conn, "/post/" <> key)
+
+        seed_thread(view, msg(@alice, "%refusal-root=.sha256", "the thing"), [],
+          status: :ok,
+          self_id: "@me=.ed25519",
+          reply_body: "the answer",
+          reply_pending: true
+        )
+
+        send(view.pid, {:reply_done, {:error, %{"name" => "Error", "message" => text}}})
+        html = wait_for_reply_answer(view)
+
+        assert html =~ expected
+        refute html =~ "Reply failed."
+      end
+    end
+
     test "a reply is what the form posted, not the draft a debounce left behind", %{
       conn: conn
     } do

@@ -822,6 +822,22 @@ defmodule HighWireWeb.PostLive do
     "The store did not answer yet. Your reply may still go out. Look at the thread before you send it again."
   end
 
+  # A dropped connection, answered at once: nothing says the reply
+  # landed, so the thread is the place to look before sending again.
+  defp reply_error(reason) when reason in [:closed, :peer_closed] do
+    "The connection to the store dropped before it answered. Look at the thread before you send the reply again."
+  end
+
+  # An engine refusal arrives as the error it built: a map with a
+  # "message". It sends two on publish — an encoded message over its
+  # size cap, and a feed the store holds behind the network — so each
+  # names what stopped it. Any other refusal shows the engine's own
+  # words rather than a sentence that says nothing.
+  defp reply_error(%{"message" => message}) when is_binary(message),
+    do: refusal_note(message)
+
+  defp reply_error(message) when is_binary(message), do: refusal_note(message)
+
   defp reply_error({:second_writer, path}),
     do:
       "Another client is still writing this feed from #{path}. Close it, or move that store aside, before replying."
@@ -830,6 +846,19 @@ defmodule HighWireWeb.PostLive do
     do: "A private message reaches #{limit} people; this thread has #{count}. Nothing was sent."
 
   defp reply_error(_reason), do: "Reply failed."
+
+  defp refusal_note(message) do
+    cond do
+      String.contains?(message, "must not be larger") ->
+        "This reply is too long for the store. Shorten it and send it again. Nothing was sent."
+
+      String.contains?(message, "publishing is paused") ->
+        "The store has not caught up with your feed. Publishing waits until it does. Nothing was sent."
+
+      true ->
+        message
+    end
+  end
 
   # A private reply that cannot reach every participant is refused at the
   # press, before anything is boxed: the composer says why and the draft
