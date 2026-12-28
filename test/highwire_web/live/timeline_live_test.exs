@@ -935,7 +935,7 @@ defmodule HighWireWeb.TimelineLiveTest do
       # optimistic fill must not linger on a row the store never saw,
       # and the reader is told what happened rather than left to notice
       # the heart empty again.
-      html = render(view)
+      html = wait_for_like_answer(view)
       refute html =~ ~s(aria-pressed="true")
       assert html =~ "That like didn&#39;t go through"
     end
@@ -2716,6 +2716,18 @@ defmodule HighWireWeb.TimelineLiveTest do
 
   defp ssb_msg(key, author, ts, content) do
     %{"key" => key, "value" => %{"author" => author, "timestamp" => ts, "content" => content}}
+  end
+
+  # A like runs in its own task, so its answer lands a tick after the
+  # press. Wait the pill out of its held state rather than sleeping a
+  # fixed span.
+  defp wait_for_like_answer(view, tries \\ 100) do
+    if tries > 0 and MapSet.size(:sys.get_state(view.pid).socket.assigns.like_pending) > 0 do
+      Process.sleep(10)
+      wait_for_like_answer(view, tries - 1)
+    else
+      render(view)
+    end
   end
 
   # A publish runs in its own task so the view keeps rendering while the

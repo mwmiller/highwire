@@ -249,6 +249,18 @@ defmodule HighWireWeb.PostLiveTest do
     end
   end
 
+  # A like runs in its own task, so its answer lands a tick after the
+  # press. Wait the pill out of its held state rather than sleeping a
+  # fixed span.
+  defp wait_for_like_answer(view, tries \\ 100) do
+    if tries > 0 and MapSet.size(:sys.get_state(view.pid).socket.assigns.like_pending) > 0 do
+      Process.sleep(10)
+      wait_for_like_answer(view, tries - 1)
+    else
+      render(view)
+    end
+  end
+
   # A reply runs in its own task so the thread keeps rendering while the
   # engine takes it. Wait the box out of its sending state rather than
   # sleeping a fixed span.
@@ -508,7 +520,7 @@ defmodule HighWireWeb.PostLiveTest do
       # The engine is off under test, so the publish refuses: the
       # optimistic fill must revert to the re-read thread instead of
       # lingering as a heart that never happened, and the reader is told.
-      html = render(view)
+      html = wait_for_like_answer(view)
       refute html =~ ~s(aria-pressed="true")
       assert html =~ "That like didn&#39;t go through"
 

@@ -192,19 +192,11 @@ defmodule HighWireWeb.PostLive do
     {:noreply, assign(socket, reply_slow: socket.assigns.reply_pending)}
   end
 
-  # The like itself, behind the filled pill. A refusal re-reads the
-  # thread so the heart goes back to what the store holds, and says so
-  # under the post: a like that undid itself in silence reads as a press
-  # that did nothing.
-  def handle_info({:publish_like, key, liked?}, socket) do
-    result =
-      if private_thread?(socket.assigns.root) do
-        value = if liked?, do: 0, else: 1
-        Timeline.like_private(key, private_recipients(socket), value)
-      else
-        if liked?, do: Timeline.unlike(key), else: Timeline.like(key)
-      end
-
+  # The like itself, behind the filled pill, runs beside the view. A
+  # refusal re-reads the thread so the heart goes back to what the store
+  # holds, and says so under the post: a like that undid itself in
+  # silence reads as a press that did nothing.
+  def handle_info({:like_done, key, result}, socket) do
     socket = update(socket, :like_pending, &MapSet.delete(&1, key))
 
     case result do
@@ -614,9 +606,10 @@ defmodule HighWireWeb.PostLive do
     end
   end
 
-  # The press is answered by the pill filling, and the publish waits
-  # behind it: the pill holds down while it runs, so a second press is a
-  # duplicate rather than a second like.
+  # The press is answered by the pill filling, and the publish runs beside
+  # the view: the pill holds down while it runs, so a second press is a
+  # duplicate rather than a second like, and a slow store cannot hold the
+  # page.
   def handle_event("like", %{"key" => key}, socket) do
     if MapSet.member?(socket.assigns.like_pending, key) do
       {:noreply, socket}
@@ -629,7 +622,7 @@ defmodule HighWireWeb.PostLive do
         |> update(:like_pending, &MapSet.put(&1, key))
         |> assign(Heart.toggle(socket.assigns, key))
 
-      send(self(), {:publish_like, key, liked?})
+      start_like(socket, key, liked?)
 
       {:noreply, socket}
     end
@@ -692,6 +685,25 @@ defmodule HighWireWeb.PostLive do
     Process.send_after(self(), :reply_slow, @reply_slow_ms)
 
     assign(socket, reply_pending: true, reply_slow: false)
+  end
+
+  # The thread decides where the vote goes, and that is settled at press
+  # time: a reread under the publish cannot point it at another thread.
+  defp start_like(socket, key, liked?) do
+    view = self()
+    private? = private_thread?(socket.assigns.root)
+    recipients = private_recipients(socket)
+
+    Task.start(fn ->
+      result =
+        cond do
+          private? -> Timeline.like_private(key, recipients, if(liked?, do: 0, else: 1))
+          liked? -> Timeline.unlike(key)
+          true -> Timeline.like(key)
+        end
+
+      send(view, {:like_done, key, result})
+    end)
   end
 
   defp reply_in_thread?(replies, key), do: Enum.any?(replies, &(&1["key"] == key))

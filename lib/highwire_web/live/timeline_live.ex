@@ -370,13 +370,11 @@ defmodule HighWireWeb.TimelineLive do
     {:noreply, assign(socket, compose_pending: false)}
   end
 
-  # The like itself, behind the filled heart. The heart already shows
-  # the state the press asked for; this reply is the one that says
-  # whether it took, and a refusal puts the heart back and says so
-  # rather than leaving the reader to notice it empty again.
-  def handle_info({:publish_like, key, liked?}, socket) do
-    result = if liked?, do: Timeline.unlike(key), else: Timeline.like(key)
-
+  # The like itself, behind the filled heart, runs beside the view. The
+  # heart already shows the state the press asked for; this reply is the
+  # one that says whether it took, and a refusal puts the heart back and
+  # says so rather than leaving the reader to notice it empty again.
+  def handle_info({:like_done, key, result}, socket) do
     socket = update(socket, :like_pending, &MapSet.delete(&1, key))
 
     case result do
@@ -491,10 +489,11 @@ defmodule HighWireWeb.TimelineLive do
     end
   end
 
-  # The press is answered by the heart filling, and the publish waits
-  # behind it: the pill holds down while it runs, so a second press is a
-  # duplicate rather than a second like. The reply that comes back is
-  # the one that says whether it took.
+  # The press is answered by the heart filling, and the publish runs
+  # beside the view: the pill holds down while it runs, so a second press
+  # is a duplicate rather than a second like, and a slow store cannot hold
+  # the page. The reply that comes back is the one that says whether it
+  # took.
   def handle_event("like", %{"key" => key}, socket) do
     if MapSet.member?(socket.assigns.like_pending, key) do
       {:noreply, socket}
@@ -507,7 +506,12 @@ defmodule HighWireWeb.TimelineLive do
         |> update(:like_pending, &MapSet.put(&1, key))
         |> assign(Heart.toggle(socket.assigns, key))
 
-      send(self(), {:publish_like, key, liked?})
+      view = self()
+
+      Task.start(fn ->
+        result = if liked?, do: Timeline.unlike(key), else: Timeline.like(key)
+        send(view, {:like_done, key, result})
+      end)
 
       {:noreply, socket}
     end
