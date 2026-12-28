@@ -38,6 +38,7 @@ defmodule HighWireWeb.TimelineLive do
   alias HighWireWeb.Components.Mentions
   alias HighWireWeb.Components.Relationship
   alias HighWireWeb.Components.Shell
+  alias HighWireWeb.Live.Tasks
   alias HighWireWeb.MessageText
 
   import HighWireWeb.Components.Time, only: [age: 1]
@@ -506,12 +507,7 @@ defmodule HighWireWeb.TimelineLive do
         |> update(:like_pending, &MapSet.put(&1, key))
         |> assign(Heart.toggle(socket.assigns, key))
 
-      view = self()
-
-      Task.start(fn ->
-        result = if liked?, do: Timeline.unlike(key), else: Timeline.like(key)
-        send(view, {:like_done, key, result})
-      end)
+      start_like(key, liked?)
 
       {:noreply, socket}
     end
@@ -701,14 +697,20 @@ defmodule HighWireWeb.TimelineLive do
         assign(socket, compose_error: publish_error(error))
 
       true ->
-        view = self()
-
-        Task.start(fn ->
-          send(view, {:publish_done, private?, publish_for(body, recipients, private?)})
+        Tasks.start(self(), &{:publish_done, private?, &1}, fn ->
+          publish_for(body, recipients, private?)
         end)
 
         assign(socket, compose_pending: true)
     end
+  end
+
+  # The vote runs beside the view, so the heart stays live while the store
+  # takes it.
+  defp start_like(key, liked?) do
+    Tasks.start(self(), &{:like_done, key, &1}, fn ->
+      if liked?, do: Timeline.unlike(key), else: Timeline.like(key)
+    end)
   end
 
   # A private post boxed for more people than a box carries is refused at
@@ -1471,6 +1473,12 @@ defmodule HighWireWeb.TimelineLive do
   # words rather than a sentence that says nothing.
   defp publish_error(%{"message" => message}) when is_binary(message), do: publish_error(message)
   defp publish_error(reason) when is_binary(reason), do: Timeline.refusal_note(:post, reason)
+
+  # The task stopped before the store answered, so the post may have gone
+  # out. The timeline says what landed, not this note.
+  defp publish_error({:crashed, _reason}) do
+    "The publish did not finish. Your post may still go out. Look at the timeline before you post it again."
+  end
 
   defp publish_error(_reason), do: "Publish failed."
 

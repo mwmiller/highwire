@@ -361,6 +361,31 @@ defmodule HighWireWeb.PostLiveTest do
       end
     end
 
+    test "a reply the task cannot finish still answers", %{conn: conn} do
+      key = Base.url_encode64("%raise-reply=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+
+      root = %{
+        "key" => nil,
+        "value" => %{
+          "author" => @alice,
+          "timestamp" => 1_700_000_000_000,
+          "content" => %{"type" => "post", "text" => "the thing"}
+        }
+      }
+
+      seed_thread(view, root, [], status: :ok, self_id: "@me=.ed25519")
+
+      # A root the store cannot name raises inside the task. The box must
+      # come back up and point at the thread, because a crash does not say
+      # the reply stayed here.
+      view |> form("#reply-form", %{"body" => "the answer"}) |> render_submit()
+      html = wait_for_reply_answer(view)
+
+      assert html =~ "Look at the thread before you send it again"
+      refute :sys.get_state(view.pid).socket.assigns.reply_pending
+    end
+
     test "a reply is what the form posted, not the draft a debounce left behind", %{
       conn: conn
     } do
@@ -556,6 +581,31 @@ defmodule HighWireWeb.PostLiveTest do
       # keeps the post they were reading and only the heart reverts.
       assert html =~ "the thing"
       refute html =~ "not in the local store"
+    end
+
+    test "a like the task cannot finish still answers", %{conn: conn} do
+      key = Base.url_encode64("%raise-root=.sha256", padding: false)
+      {:ok, view, _html} = live(conn, "/post/" <> key)
+
+      root = %{
+        "key" => "%raise-root=.sha256",
+        "value" => %{
+          "author" => @alice,
+          "timestamp" => 1_700_000_000_000,
+          "content" => %{"type" => "post", "text" => "the thing"}
+        }
+      }
+
+      seed_thread(view, root, [])
+
+      # A key the store cannot take raises inside the task. The pill must
+      # come back up and say so, rather than stay held for as long as the
+      # page is open.
+      render_click(view, "like", %{"key" => nil})
+      html = wait_for_like_answer(view)
+
+      assert html =~ "That like didn&#39;t go through"
+      assert MapSet.size(:sys.get_state(view.pid).socket.assigns.like_pending) == 0
     end
 
     test "each engine refusal on a like names what stopped it", %{conn: conn} do

@@ -26,6 +26,7 @@ defmodule HighWireWeb.PostLive do
   alias HighWireWeb.Components.Heart
   alias HighWireWeb.Components.Likers
   alias HighWireWeb.Components.{Mentions, Nav, Relationship, Shell}
+  alias HighWireWeb.Live.Tasks
   alias HighWireWeb.MessageText
 
   import HighWireWeb.Components.Time, only: [age: 1]
@@ -669,17 +670,12 @@ defmodule HighWireWeb.PostLive do
   end
 
   defp publish_reply(socket, {key, branch, body, recipients, channel}, private?) do
-    view = self()
-
-    Task.start(fn ->
-      result =
-        if private? do
-          Timeline.reply_private(key, branch, body, recipients, channel)
-        else
-          Timeline.reply(key, branch, body, channel)
-        end
-
-      send(view, {:reply_done, result})
+    Tasks.start(self(), &{:reply_done, &1}, fn ->
+      if private? do
+        Timeline.reply_private(key, branch, body, recipients, channel)
+      else
+        Timeline.reply(key, branch, body, channel)
+      end
     end)
 
     Process.send_after(self(), :reply_slow, @reply_slow_ms)
@@ -690,19 +686,15 @@ defmodule HighWireWeb.PostLive do
   # The thread decides where the vote goes, and that is settled at press
   # time: a reread under the publish cannot point it at another thread.
   defp start_like(socket, key, liked?) do
-    view = self()
     private? = private_thread?(socket.assigns.root)
     recipients = private_recipients(socket)
 
-    Task.start(fn ->
-      result =
-        cond do
-          private? -> Timeline.like_private(key, recipients, if(liked?, do: 0, else: 1))
-          liked? -> Timeline.unlike(key)
-          true -> Timeline.like(key)
-        end
-
-      send(view, {:like_done, key, result})
+    Tasks.start(self(), &{:like_done, key, &1}, fn ->
+      cond do
+        private? -> Timeline.like_private(key, recipients, if(liked?, do: 0, else: 1))
+        liked? -> Timeline.unlike(key)
+        true -> Timeline.like(key)
+      end
     end)
   end
 
@@ -826,6 +818,12 @@ defmodule HighWireWeb.PostLive do
   # landed, so the thread is the place to look before sending again.
   defp reply_error(reason) when reason in [:closed, :peer_closed] do
     "The connection to the store dropped before it answered. Look at the thread before you send the reply again."
+  end
+
+  # The task stopped before the store answered, so the reply may have gone
+  # out. The thread says what landed, not this note.
+  defp reply_error({:crashed, _reason}) do
+    "The reply did not finish. Your reply may still go out. Look at the thread before you send it again."
   end
 
   # An engine refusal arrives as the error it built: a map with a

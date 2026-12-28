@@ -1006,6 +1006,18 @@ defmodule HighWireWeb.TimelineLiveTest do
       refute html =~ "publishing is paused"
     end
 
+    test "a publish the task cannot finish still answers", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/")
+
+      # A task that raises reports the crash, so the box comes back up and
+      # points at the timeline instead of staying held.
+      send(view.pid, {:publish_done, false, {:error, {:crashed, :boom}}})
+      html = render(view)
+
+      assert html =~ "Look at the timeline before you post it again"
+      refute :sys.get_state(view.pid).socket.assigns.compose_pending
+    end
+
     test "channel subscriptions say which channel and which way, folded by direction",
          %{conn: conn} do
       now = 1_700_000_000_000
