@@ -61,6 +61,7 @@ defmodule HighWire.Timeline do
 
   alias HighWire.Backgammon
   alias HighWire.Blob
+  alias HighWire.BlobAccess
   alias HighWire.Chess
   alias HighWire.ContactCache
   alias HighWire.Contacts
@@ -1561,14 +1562,16 @@ defmodule HighWire.Timeline do
   end
 
   def handle_cast({:want_blobs, refs}, state) do
-    refs =
-      refs
-      |> Enum.filter(&(is_binary(&1) and not Blob.local?(&1)))
-      |> Enum.uniq()
+    # Every ref a page asks for is one someone is about to look at, local
+    # or not; the access log keeps that question for pruning decisions.
+    refs = refs |> Enum.filter(&is_binary/1) |> Enum.uniq()
+    BlobAccess.touch_refs(refs)
 
-    if refs != [] and is_pid(state.client) and Process.alive?(state.client) do
+    missing = Enum.reject(refs, &Blob.local?/1)
+
+    if missing != [] and is_pid(state.client) and Process.alive?(state.client) do
       client = state.client
-      spawn(fn -> want_missing_blobs(client, refs) end)
+      spawn(fn -> want_missing_blobs(client, missing) end)
     end
 
     {:noreply, state}

@@ -1,5 +1,5 @@
 defmodule HighWire.SSB.SidecarTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias HighWire.SSB.Sidecar
 
@@ -58,6 +58,38 @@ defmodule HighWire.SSB.SidecarTest do
   describe "restart/0" do
     test "refuses when this configuration runs no engine" do
       assert Sidecar.restart() == {:error, :disabled}
+    end
+  end
+
+  describe "with_stopped/1" do
+    test "runs the work directly when the engine is disabled" do
+      refute Sidecar.enabled?()
+      parent = self()
+
+      assert Sidecar.with_stopped(fn ->
+               send(parent, :ran)
+               :done
+             end) == {:ok, :done}
+
+      assert_received :ran
+    end
+
+    test "refuses an engine it does not own" do
+      ssb = Application.get_env(:highwire, :ssb, [])
+      engine = Application.get_env(:highwire, :engine)
+      Application.put_env(:highwire, :ssb, Keyword.put(ssb, :enabled, true))
+      Application.put_env(:highwire, :engine, :attach)
+
+      on_exit(fn ->
+        Application.put_env(:highwire, :ssb, ssb)
+
+        if engine,
+          do: Application.put_env(:highwire, :engine, engine),
+          else: Application.delete_env(:highwire, :engine)
+      end)
+
+      assert Sidecar.with_stopped(fn -> flunk("work must not run") end) ==
+               {:error, :engine_not_owned}
     end
   end
 

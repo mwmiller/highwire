@@ -261,18 +261,11 @@ defmodule HighWireWeb.BlobsLive do
     {bundles, remaining} = Enum.split(bundles, shown)
     {loose, remaining_loose} = Enum.split(loose, loose_shown)
 
-    drawn = Enum.flat_map(bundles, & &1.rows) ++ loose
-
-    {drawn_count, drawn_size} =
-      Enum.reduce(drawn, {0, 0}, fn row, {count, bytes} -> {count + 1, bytes + row.size} end)
-
     assign(socket,
       bundles: bundles,
       more_bundles?: remaining != [],
       loose: loose,
       more_loose?: remaining_loose != [],
-      drawn_count: drawn_count,
-      drawn_size: drawn_size,
       filtering?: filtering?(socket.assigns)
     )
   end
@@ -923,14 +916,6 @@ defmodule HighWireWeb.BlobsLive do
 
           <p :if={@status == :ready and count(@counts, :all) == 0} class="mt-6 text-sm text-faint">
             The blob store is empty.
-          </p>
-
-          <p
-            :if={@status == :ready and count(@counts, :all) > 0}
-            id="blobs-summary"
-            class="mt-4 text-xs text-faint"
-          >
-            {size(@drawn_size)}
           </p>
 
           <p

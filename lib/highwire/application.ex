@@ -37,6 +37,7 @@ defmodule HighWire.Application do
           HighWire.SSB.Relations,
           HighWire.ContactCache,
           HighWire.Timeline,
+          HighWire.BlobAccess,
           HighWireWeb.Endpoint,
           # The disk-heavy indexes start after the HTTP listener is up,
           # so the window and cached feed are served while they load.

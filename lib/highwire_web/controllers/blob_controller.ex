@@ -34,6 +34,7 @@ defmodule HighWireWeb.BlobController do
   use HighWireWeb, :controller
 
   alias HighWire.Blob
+  alias HighWire.BlobAccess
   alias HighWire.Timeline
 
   # Excon picks its four-color palette from four bits of the id's hash;
@@ -44,7 +45,7 @@ defmodule HighWireWeb.BlobController do
 
   def show(conn, %{"key" => key}) do
     case hex_key(key) do
-      {:ok, hex} -> serve(conn, resolve(conn, hex))
+      {:ok, hex} -> serve(conn, hex, resolve(conn, hex))
       {:error, _} -> send_resp(conn, 404, "not found")
     end
   end
@@ -114,9 +115,12 @@ defmodule HighWireWeb.BlobController do
   # window meant every repeated face was refetched for as long as a page
   # stayed open. The `?v=<blob_rev>` query an avatar URL carries is what
   # re-fetches a URL whose bytes upgraded from placeholder to real blob.
-  defp serve(conn, {:file, path}) do
+  defp serve(conn, hex, {:file, path}) do
     case Blob.content_type(path) do
       {:ok, type} ->
+        # The bytes are about to go out: this blob was asked for now.
+        BlobAccess.touch(hex)
+
         conn
         |> put_resp_content_type(type)
         |> put_resp_header("cache-control", "public, max-age=31536000, immutable")
@@ -133,7 +137,7 @@ defmodule HighWireWeb.BlobController do
   # as it lands. The bytes depend on the reader's theme cookie, so a shared
   # cache must not hand one reader's copy to another, and the browser
   # revalidates so a theme change paints the matching placeholder.
-  defp serve(conn, {:generated, data}) do
+  defp serve(conn, _hex, {:generated, data}) do
     conn
     |> put_resp_content_type("image/svg+xml")
     |> put_resp_header("cache-control", "private, no-cache")

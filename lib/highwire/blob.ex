@@ -101,6 +101,9 @@ defmodule HighWire.Blob do
   @doc "HighWire's image cache: generated placeholders and legacy copies."
   def cache_root, do: Path.join(HighWire.home_dir(), "images")
 
+  @doc "The image-cache path for a hex key."
+  def cache_path(hex) when is_binary(hex), do: Path.join(cache_root(), hex)
+
   @doc """
   The engine-store path for a hex key.
 

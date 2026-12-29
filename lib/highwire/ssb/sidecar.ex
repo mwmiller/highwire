@@ -145,6 +145,42 @@ defmodule HighWire.SSB.Sidecar do
   end
 
   @doc """
+  Run `fun` with the engine stopped, then start the engine again.
+
+  Used for store surgery (the blob prune). With the engine disabled the
+  work runs directly. Refused on an engine HighWire did not start — it
+  belongs to another program. If the work fails or the engine does not
+  start again, the error names the failure; the engine is started either
+  way when it can be.
+  """
+  @spec with_stopped((-> result)) :: {:ok, result} | {:error, term()} when result: term()
+  def with_stopped(fun) when is_function(fun, 0) do
+    cond do
+      not enabled?() ->
+        {:ok, fun.()}
+
+      not HighWire.spawn_engine?() ->
+        {:error, :engine_not_owned}
+
+      true ->
+        with :ok <- stop_and_free("prune") do
+          try do
+            result = fun.()
+
+            case start_child() do
+              {:ok, _pid} -> {:ok, result}
+              {:error, reason} -> {:error, {:restart_failed, reason}}
+            end
+          catch
+            kind, reason ->
+              _ = start_child()
+              {:error, {:work_failed, {kind, reason}}}
+          end
+        end
+    end
+  end
+
+  @doc """
   Take the JS store's identity and history: free the store of anything
   that could still write it, arm the `.importing` marker, wipe the
   partial local state, copy the secret in, and — when the store has a
@@ -311,7 +347,7 @@ defmodule HighWire.SSB.Sidecar do
     end
   end
 
-  defp stop_and_free do
+  defp stop_and_free(label \\ "conn suppression") do
     with :ok <- stop_child(),
          :ok <- ensure_port_free() do
       :ok
@@ -320,7 +356,7 @@ defmodule HighWire.SSB.Sidecar do
         # Never leave the engine down: bring it back even when the stop
         # half failed, so a busy port is a reported error, not an outage.
         _ = start_child()
-        Logger.error("sidecar: conn suppression could not stop the engine: #{inspect(reason)}")
+        Logger.error("sidecar: #{label} could not stop the engine: #{inspect(reason)}")
         error
     end
   end

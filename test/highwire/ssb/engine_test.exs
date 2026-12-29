@@ -241,6 +241,43 @@ defmodule HighWire.SSB.EngineTest do
     end
   end
 
+  describe "store surgery" do
+    test "with_stopped stops the engine for the work and starts it again after", ctx do
+      before_pid = engine_pid!(ctx.home)
+      assert Sidecar.status() == :ready
+
+      parent = self()
+
+      assert {:ok, :work} =
+               Sidecar.with_stopped(fn ->
+                 send(parent, {:port_open, tcp_open?(ctx.port)})
+                 :work
+               end)
+
+      assert_received {:port_open, false}
+
+      await_ready!()
+      after_pid = engine_pid!(ctx.home)
+      refute after_pid == before_pid
+      assert os_alive?(after_pid)
+      assert tcp_open?(ctx.port)
+      assert whoami_id(engine_client(ctx, ctx.keys)) == ctx.self_id
+    end
+
+    test "with_stopped starts the engine again when the work fails", ctx do
+      before_pid = engine_pid!(ctx.home)
+
+      assert {:error, {:work_failed, {:error, _reason}}} =
+               Sidecar.with_stopped(fn -> raise "boom" end)
+
+      await_ready!()
+      after_pid = engine_pid!(ctx.home)
+      refute after_pid == before_pid
+      assert os_alive?(after_pid)
+      assert whoami_id(engine_client(ctx, ctx.keys)) == ctx.self_id
+    end
+  end
+
   describe "distribution" do
     test "a spawned engine is reachable over distribution; builtins refuse erpc", _ctx do
       node = Sidecar.engine_node()

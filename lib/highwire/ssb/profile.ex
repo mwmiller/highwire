@@ -408,6 +408,34 @@ defmodule HighWire.SSB.Profile do
   @spec image(binary()) :: binary() | nil
   def image(id) when is_binary(id), do: get(id)[:image]
 
+  @doc """
+  Every avatar image ref the read model holds — the pictures a blob
+  prune must keep. `{:error, :unavailable}` when the table cannot be
+  read, so a caller never mistakes a missing table for "no avatars".
+  """
+  @spec avatar_refs() :: {:ok, MapSet.t(binary())} | {:error, :unavailable}
+  def avatar_refs do
+    refs =
+      :ets.foldl(
+        fn
+          {id, entry}, acc when is_binary(id) ->
+            case normalize(entry)[:image] do
+              image when is_binary(image) and image != "" -> MapSet.put(acc, image)
+              _none -> acc
+            end
+
+          _other, acc ->
+            acc
+        end,
+        MapSet.new(),
+        @table
+      )
+
+    {:ok, refs}
+  rescue
+    ArgumentError -> {:error, :unavailable}
+  end
+
   @doc "The blob revision for cache-busting avatar URLs, or nil."
   @spec rev() :: integer() | nil
   def rev do
