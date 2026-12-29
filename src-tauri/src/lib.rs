@@ -6,7 +6,9 @@ use std::os::unix::process::CommandExt;
 use std::os::windows::process::CommandExt;
 use std::process::{Command as StdCommand, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{Emitter, Manager, RunEvent};
@@ -227,7 +229,7 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
         .accelerator("Ctrl+Cmd+Space")
         .build(handle)?;
 
-    let mut edit = SubmenuBuilder::new(handle, "Edit")
+    let edit = SubmenuBuilder::new(handle, "Edit")
         .item(&undo)
         .item(&redo)
         .separator()
@@ -237,9 +239,7 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
         .separator()
         .item(&select_all);
     #[cfg(target_os = "macos")]
-    {
-        edit = edit.separator().item(&emoji);
-    }
+    let edit = edit.separator().item(&emoji);
     let edit = edit.build()?;
 
     let highwire = SubmenuBuilder::new(handle, "HighWire")
