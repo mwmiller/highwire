@@ -216,7 +216,7 @@ jobs:
           # sources compiling exactly as they do there.
           $incf = (Join-Path $prefix 'include') -replace '\\', '/'
           $libf = $libdir -replace '\\', '/'
-          $legacy = '-std=gnu17 -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration -Wno-error=return-mismatch'
+          $legacy = '-std=gnu17 -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration -Wno-error=return-mismatch -Wno-pointer-sign -Wno-unused-but-set-variable'
           Add-Content -Path $env:GITHUB_ENV -Value "CFLAGS=-I$incf $legacy $env:CFLAGS"
           # enacl's port_env adds -lsodium only on Unix — put the lib
           # on the mingw link line ourselves (the dll.a copy above is

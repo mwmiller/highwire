@@ -127,7 +127,6 @@ defmodule HighWire.MixProject do
 
   defp aliases do
     [
-      setup: ["deps.get", "engine.build"],
       "engine.update": ["deps.update erlbutt", "engine.build"],
       precommit: [
         "format --check-formatted",
