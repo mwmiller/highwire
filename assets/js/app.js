@@ -787,8 +787,12 @@ let FeedScroll = {
 // what the markdown turned out to be. So the server renders every toggle
 // hidden, and this measures the rendered bodies and reveals only the
 // ones that clamp (plus anything already expanded, so "show less" stays
-// reachable). Reads are batched ahead of writes so a pass costs one
-// layout for the whole feed rather than one per row.
+// reachable). A body clamps only when a rendered line or media box ends
+// below its box: scrollHeight counts child margins in some engines and
+// reports overflow on a body that fits, which showed "Show more" on a
+// short post whose expansion only added that margin space. Reads are
+// batched ahead of writes so a pass costs one layout for the whole feed
+// rather than one per row.
 //
 // Acked via phx:update rather than the hook's own updated(): the hook
 // sits on the whole column, whose attributes rarely change, so updated()
@@ -815,7 +819,7 @@ let ClampRows = {
     const bodies = this.el.querySelectorAll("[data-clamp-body]")
     const clamped = []
     for (const body of bodies) {
-      clamped.push(body.scrollHeight > body.clientHeight + 1)
+      clamped.push(this.clamped(body))
     }
     bodies.forEach((body, i) => {
       const btn = body.parentElement.querySelector("[data-clamp-toggle]")
@@ -823,6 +827,24 @@ let ClampRows = {
       const expanded = btn.dataset.expanded === "true"
       btn.hidden = !(clamped[i] || expanded)
     })
+  },
+  clamped(body) {
+    if (!body.classList.contains("line-clamp-4")) return false
+    const limit = body.getBoundingClientRect().bottom + 1
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = walker.nextNode())) {
+      if (!node.textContent.trim()) continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      for (const rect of range.getClientRects()) {
+        if (rect.height > 0 && rect.bottom > limit) return true
+      }
+    }
+    for (const el of body.querySelectorAll("img, video, audio, iframe, svg, pre, table")) {
+      if (el.getBoundingClientRect().bottom > limit) return true
+    }
+    return false
   }
 }
 
