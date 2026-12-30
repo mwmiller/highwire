@@ -36,17 +36,17 @@ defmodule HighWireWeb.DiagnosticsLive do
   @bands [:any, :small, :medium, :large]
   @prune_viewed [
     {"none", "Off"},
-    {"7", "7 days"},
-    {"30", "30 days"},
-    {"90", "90 days"},
-    {"365", "1 year"}
+    {"7", "the last 7 days"},
+    {"30", "the last 30 days"},
+    {"90", "the last 90 days"},
+    {"365", "the last year"}
   ]
   @prune_ages [
     {"any", "Off"},
-    {"30", "30 days"},
-    {"90", "90 days"},
-    {"180", "180 days"},
-    {"365", "1 year"}
+    {"30", "30 days ago"},
+    {"90", "90 days ago"},
+    {"180", "180 days ago"},
+    {"365", "1 year ago"}
   ]
 
   @impl true
@@ -355,7 +355,7 @@ defmodule HighWireWeb.DiagnosticsLive do
               <span class="text-[11px] text-faint">Avatars are always kept</span>
             </div>
             <p class="mt-1 text-xs leading-snug text-muted">
-              Delete old blobs nobody asked for. A removed blob is fetched again when a post needs it and a peer still has it.
+              Remove old blobs that are not in use. If a post needs a removed blob, HighWire fetches it again from a peer that still has it.
             </p>
             <p :if={@prune_engine == :cycle} id="prune-cycle" class="mt-2 text-[11px] text-dim">
               Pruning stops the engine, deletes the files, then starts the engine again.
@@ -368,13 +368,13 @@ defmodule HighWireWeb.DiagnosticsLive do
             >
               <.prune_select
                 name="viewed"
-                label="Viewed within"
+                label="Not viewed in"
                 value={@prune.viewed}
                 options={prune_viewed()}
               />
               <.prune_select
                 name="age"
-                label="Newer than"
+                label="Stored more than"
                 value={@prune.age}
                 options={prune_ages()}
               />
