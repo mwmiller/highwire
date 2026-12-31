@@ -11,10 +11,17 @@ defmodule HighWire.Ble do
   connect to our own erlbutt listener. Outbound is off when there is no
   engine node, and turns off when erpc answers `:no_engine`.
 
+  When `engine_node:` and `engine_port:` are not given, HighWire reads
+  them from `Sidecar` and follows changes, such as an engine restart on
+  a new node or port. Pending dials fail and retry on the new engine.
+
   A pending dial has a per-attempt reference, so a late dial result is
   ignored. A pending dial that does not finish in time fails and backs
   off. A peer that erlbutt already holds (for example over TCP) is
   skipped and tried again after the retry base delay.
+
+  The process traps exits so `terminate/2` runs on shutdown. If the
+  adapter exits, the process stops with the same reason.
 
   Options:
 
@@ -23,7 +30,10 @@ defmodule HighWire.Ble do
       `public_key`, which are added here
     * `public_key:` - our raw 32-byte public key
     * `known_keys:` - raw public keys we may dial
-    * `engine_node:` / `engine_port:` - defaults from `Sidecar`
+    * `engine_node:` / `engine_port:` - fixed values; when omitted,
+      HighWire reads them from `Sidecar` and follows changes
+    * `engine_sync_ms:` - how often to re-read the sidecar engine node
+      and port, in milliseconds (default 5_000)
     * `dial_timeout:` - erpc timeout for the dial task
     * `connect_timeout:` - timeout for the BLE connect, in milliseconds
     * `pending_timeout:` - total timeout for a pending dial after the
@@ -47,7 +57,14 @@ defmodule HighWire.Ble do
 
   @default_dial_timeout 60_000
   @default_connect_timeout 30_000
+  @default_engine_sync_ms 5_000
   @pending_margin 10_000
+
+  @doc "Whether the BLE transport is configured to run."
+  @spec enabled?() :: boolean()
+  def enabled?, do: Keyword.get(config(), :enabled, false)
+
+  defp config, do: Application.get_env(:highwire, :ble, [])
 
   def start_link(opts) do
     case Keyword.get(opts, :name) do
@@ -61,6 +78,8 @@ defmodule HighWire.Ble do
 
   @impl true
   def init(opts) do
+    Process.flag(:trap_exit, true)
+
     public_key = Keyword.fetch!(opts, :public_key)
     adapter = Keyword.fetch!(opts, :adapter)
     adapter_opts = Keyword.get(opts, :adapter_opts, [])
@@ -68,7 +87,10 @@ defmodule HighWire.Ble do
     {:ok, adapter_pid} =
       adapter.start_link(Keyword.merge(adapter_opts, owner: self(), public_key: public_key))
 
-    engine_node = Keyword.get(opts, :engine_node, Sidecar.engine_node())
+    engine_node_opt = Keyword.fetch(opts, :engine_node)
+    engine_port_opt = Keyword.fetch(opts, :engine_port)
+    engine_node = resolve_node_opt(engine_node_opt)
+    engine_port = resolve_port_opt(engine_port_opt)
     dial_timeout = Keyword.get(opts, :dial_timeout, @default_dial_timeout)
 
     state = %{
@@ -76,8 +98,11 @@ defmodule HighWire.Ble do
       adapter_pid: adapter_pid,
       public_key: public_key,
       known: MapSet.new(Keyword.get(opts, :known_keys, [])),
+      engine_node_opt: engine_node_opt,
+      engine_port_opt: engine_port_opt,
       engine_node: engine_node,
-      engine_port: Keyword.get(opts, :engine_port, Sidecar.port()),
+      engine_port: engine_port,
+      engine_sync_ms: Keyword.get(opts, :engine_sync_ms, @default_engine_sync_ms),
       outbound: not is_nil(engine_node),
       connect_timeout: Keyword.get(opts, :connect_timeout, @default_connect_timeout),
       dial_timeout: dial_timeout,
@@ -93,6 +118,8 @@ defmodule HighWire.Ble do
       pending: %{},
       early: %{}
     }
+
+    if following?(state), do: Process.send_after(self(), :sync_engine, state.engine_sync_ms)
 
     send(self(), :start_ble)
     {:ok, state}
@@ -214,9 +241,21 @@ defmodule HighWire.Ble do
     end
   end
 
+  def handle_info(:sync_engine, state) do
+    state = sync_engine(state)
+    Process.send_after(self(), :sync_engine, state.engine_sync_ms)
+    {:noreply, state}
+  end
+
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
     {:noreply, link_down(state, ref, pid)}
   end
+
+  def handle_info({:EXIT, pid, reason}, %{adapter_pid: pid} = state) do
+    {:stop, reason, state}
+  end
+
+  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
 
   def handle_info(_other, state), do: {:noreply, state}
 
@@ -244,6 +283,52 @@ defmodule HighWire.Ble do
     end
 
     :ok
+  end
+
+  # -- engine -------------------------------------------------------------
+
+  defp following?(state), do: state.engine_node_opt == :error or state.engine_port_opt == :error
+  defp following_node?(state), do: state.engine_node_opt == :error
+
+  defp resolve_node(state), do: resolve_node_opt(state.engine_node_opt)
+  defp resolve_port(state), do: resolve_port_opt(state.engine_port_opt)
+  defp resolve_node_opt({:ok, node}), do: node
+  defp resolve_node_opt(:error), do: Sidecar.engine_node()
+  defp resolve_port_opt({:ok, port}), do: port
+  defp resolve_port_opt(:error), do: Sidecar.port()
+
+  defp sync_engine(state) do
+    node = resolve_node(state)
+    port = resolve_port(state)
+
+    changed? = node != state.engine_node or port != state.engine_port
+    outbound = if following_node?(state), do: not is_nil(node), else: state.outbound
+    outbound_changed? = outbound != state.outbound
+
+    state = %{state | engine_node: node, engine_port: port, outbound: outbound}
+
+    cond do
+      changed? -> state |> abort_pending_dials() |> maybe_dial()
+      outbound_changed? and outbound -> maybe_dial(state)
+      true -> state
+    end
+  end
+
+  defp abort_pending_dials(state) do
+    state.pending
+    |> Map.keys()
+    |> Enum.reduce(state, fn key, st ->
+      case Map.get(st.pending, key) do
+        nil ->
+          st
+
+        pending ->
+          cancel_timer(pending.timer)
+          st = %{st | pending: Map.delete(st.pending, key)}
+          st = cleanup_pending(st, pending)
+          %{st | policy: Policy.dial_ok(st.policy, key)}
+      end
+    end)
   end
 
   # -- outbound -----------------------------------------------------------
@@ -375,7 +460,7 @@ defmodule HighWire.Ble do
 
   defp start_dial_task(state, key, loopback_port, attempt) do
     parent = self()
-    node = state.engine_node
+    node = resolve_node(state)
     timeout = state.dial_timeout
 
     spawn(fn ->
@@ -497,7 +582,7 @@ defmodule HighWire.Ble do
   # -- inbound ------------------------------------------------------------
 
   defp inbound_up(state, key, ble_link) do
-    case Engine.inbound_connect(state.engine_port) do
+    case Engine.inbound_connect(resolve_port(state)) do
       {:ok, socket} ->
         start_link_on(state, key, ble_link, socket, :peripheral)
 
@@ -655,9 +740,10 @@ defmodule HighWire.Ble do
             state
 
           nil ->
-            # `linked` is set when a Link process took the socket. If the
-            # link start then fails, stop_link/1 already ran Link.terminate,
-            # which did the adapter.disconnect, so skip it here.
+            # `linked` is set once a Link process took the socket. That Link
+            # either started and then exited, or failed after start_link and
+            # was stopped here; in both cases Link.terminate/2 already did
+            # the adapter.disconnect, so skip it here.
             unless pending.linked do
               _ = state.adapter.disconnect(state.adapter_pid, ble_link)
             end

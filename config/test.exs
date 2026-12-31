@@ -46,6 +46,9 @@ config :highwire, :ssb, enabled: false
 # the next. The cases that exercise drafts turn this back on.
 config :highwire, :drafts, enabled: false
 
+# The BLE transport is off by default; phase 1 has no real adapter yet.
+config :highwire, :ble, enabled: false
+
 # The contact drain must never open its own SHS connection in tests —
 # there is no sidecar, and the real secret must never be dialed.
 config :highwire, :ssb, drain_connection: false

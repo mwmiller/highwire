@@ -2,7 +2,7 @@ defmodule HighWire.Ble.CoreTest do
   use ExUnit.Case, async: true
 
   alias HighWire.Ble
-  import HighWire.Ble.TestHelpers, only: [wait_until: 2]
+  import HighWire.Ble.TestHelpers, only: [socket_pair: 0, stop_server: 1, wait_until: 2]
 
   defmodule StubAdapter do
     @behaviour HighWire.Ble.Adapter
@@ -27,7 +27,7 @@ defmodule HighWire.Ble.CoreTest do
       state = %{
         owner: Keyword.fetch!(opts, :owner),
         test: Keyword.fetch!(opts, :test),
-        keys: Keyword.get(opts, :known_keys, []),
+        keys: Keyword.get(opts, :discover_keys, []),
         remaining_failures: Keyword.get(opts, :fail_connects, 0)
       }
 
@@ -65,20 +65,24 @@ defmodule HighWire.Ble.CoreTest do
     end
   end
 
-  test "a failed dial backs off and is retried" do
-    {:ok, ble} =
-      Ble.start_link(
-        adapter: StubAdapter,
-        adapter_opts: [test: self(), known_keys: [<<1>>], fail_connects: 1],
-        public_key: <<0>>,
-        known_keys: [<<1>>],
-        engine_node: :"ble_core_test@127.0.0.1",
-        retry_base_ms: 60,
-        retry_max_ms: 120,
-        dial_timeout: 1_000
-      )
+  test "enabled? follows the :ble config" do
+    previous = Application.get_env(:highwire, :ble)
 
-    on_exit(fn -> if Process.alive?(ble), do: GenServer.stop(ble) end)
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:highwire, :ble, previous),
+        else: Application.delete_env(:highwire, :ble)
+    end)
+
+    Application.put_env(:highwire, :ble, enabled: false)
+    refute Ble.enabled?()
+
+    Application.put_env(:highwire, :ble, enabled: true)
+    assert Ble.enabled?()
+  end
+
+  test "a failed dial backs off and is retried" do
+    ble = start_ble!(adapter_opts: [test: self(), discover_keys: [<<1>>], fail_connects: 1])
 
     assert_receive {:connect_attempt, <<1>>}, 500
     assert Ble.status(ble).pending == []
@@ -95,7 +99,7 @@ defmodule HighWire.Ble.CoreTest do
     assert_receive {:connect_attempt, <<1>>}, 500
     assert Ble.status(ble).pending == [<<1>>]
 
-    assert wait_until(500, fn -> Ble.status(ble).pending == [] end) == :ok
+    wait_until(500, fn -> Ble.status(ble).pending == [] end)
     assert_receive {:connect_attempt, <<1>>}, 500
   end
 
@@ -106,7 +110,7 @@ defmodule HighWire.Ble.CoreTest do
         dial_timeout: 5_000,
         retry_base_ms: 2_000,
         retry_max_ms: 2_000,
-        adapter_opts: [test: self(), known_keys: [<<1>>]],
+        adapter_opts: [test: self(), discover_keys: [<<1>>]],
         known_keys: [<<1>>, <<2>>]
       )
 
@@ -158,7 +162,7 @@ defmodule HighWire.Ble.CoreTest do
         retry_base_ms: 5_000,
         retry_max_ms: 5_000,
         max_dials: 1,
-        adapter_opts: [test: self(), known_keys: [<<1>>, <<2>>], fail_connects: 1],
+        adapter_opts: [test: self(), discover_keys: [<<1>>, <<2>>], fail_connects: 1],
         known_keys: [<<1>>, <<2>>]
       )
 
@@ -188,7 +192,7 @@ defmodule HighWire.Ble.CoreTest do
         dial_timeout: 5_000,
         retry_base_ms: 0,
         retry_max_ms: 0,
-        adapter_opts: [test: self(), known_keys: [<<1>>, <<2>>]],
+        adapter_opts: [test: self(), discover_keys: [<<1>>, <<2>>]],
         known_keys: [<<1>>, <<2>>],
         listen: listen
       )
@@ -196,8 +200,7 @@ defmodule HighWire.Ble.CoreTest do
     assert_receive :listen_failed, 500
     assert Process.alive?(ble)
 
-    assert wait_until(500, fn -> Enum.sort(Ble.status(ble).pending) == [<<1>>, <<2>>] end) ==
-             :ok
+    wait_until(500, fn -> Enum.sort(Ble.status(ble).pending) == [<<1>>, <<2>>] end)
   end
 
   test "a failed loopback listen schedules a retry" do
@@ -336,7 +339,7 @@ defmodule HighWire.Ble.CoreTest do
 
     send(ble, {:ble_up, adapter_pid, :other_link, %{key: <<1>>, role: :peripheral}})
 
-    assert wait_until(500, fn -> map_size(:sys.get_state(ble).links) == 1 end) == :ok
+    wait_until(500, fn -> map_size(:sys.get_state(ble).links) == 1 end)
     %{linked: linked} = :sys.get_state(ble).pending |> Map.fetch!(<<1>>)
     refute linked
   end
@@ -396,10 +399,40 @@ defmodule HighWire.Ble.CoreTest do
 
     send(ble, {:ble_accepted, <<1>>, make_ref(), socket})
 
-    assert wait_until(500, fn -> :erlang.port_info(socket) == :undefined end) == :ok
+    wait_until(500, fn -> :erlang.port_info(socket) == :undefined end)
     %{attempt: attempt, sock: sock} = :sys.get_state(ble).pending |> Map.fetch!(<<1>>)
     assert attempt == first
     assert sock == nil
+  end
+
+  test "a shutdown signal runs terminate and stops the adapter" do
+    test = self()
+
+    opts = [
+      adapter: StubAdapter,
+      adapter_opts: [test: test],
+      public_key: <<0>>,
+      known_keys: [],
+      engine_node: :"ble_core_test@127.0.0.1",
+      connect_timeout: 5_000,
+      dial_timeout: 5_000
+    ]
+
+    spec = %{id: Ble, start: {Ble, :start_link, [opts]}}
+
+    {:ok, sup} = Supervisor.start_link([spec], strategy: :one_for_one)
+    on_exit(fn -> stop_server(sup) end)
+
+    assert_receive {:stub_adapter, adapter_pid}, 500
+    [{_, ble, _, _}] = Supervisor.which_children(sup)
+
+    ref = Process.monitor(ble)
+    adapter_ref = Process.monitor(adapter_pid)
+
+    :ok = Supervisor.terminate_child(sup, Ble)
+
+    assert_receive {:DOWN, ^ref, :process, ^ble, :shutdown}, 500
+    assert_receive {:DOWN, ^adapter_ref, :process, ^adapter_pid, _reason}, 500
   end
 
   test "an old skip timer cannot clear a newer skip early" do
@@ -437,7 +470,7 @@ defmodule HighWire.Ble.CoreTest do
         Keyword.merge(
           [
             adapter: StubAdapter,
-            adapter_opts: [test: self(), known_keys: [<<1>>]],
+            adapter_opts: [test: self(), discover_keys: [<<1>>]],
             public_key: <<0>>,
             known_keys: [<<1>>],
             engine_node: :"ble_core_test@127.0.0.1",
@@ -449,12 +482,12 @@ defmodule HighWire.Ble.CoreTest do
         )
       )
 
-    on_exit(fn -> if Process.alive?(ble), do: GenServer.stop(ble) end)
+    on_exit(fn -> stop_server(ble) end)
     ble
   end
 
   defp socket_owned_by(owner) do
-    {server, client} = HighWire.Ble.TestHelpers.socket_pair()
+    {server, client} = socket_pair()
     :gen_tcp.close(client)
     :ok = :gen_tcp.controlling_process(server, owner)
     server
