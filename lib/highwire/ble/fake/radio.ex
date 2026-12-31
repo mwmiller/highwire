@@ -58,7 +58,7 @@ defmodule HighWire.Ble.Fake.Radio do
   def handle_call({:scan, id}, _from, state) do
     state = update_in(state.endpoints[id], &%{&1 | scanning: true})
     scanner = state.endpoints[id]
-    state = Enum.reduce(state.endpoints, state, &discover(&1, scanner, &2))
+    Enum.each(state.endpoints, &discover(&1, scanner))
     {:reply, :ok, state}
   end
 
@@ -183,16 +183,16 @@ defmodule HighWire.Ble.Fake.Radio do
     end)
   end
 
-  defp discover({other_id, %{advert: advert}}, scanner, state)
+  defp discover({other_id, %{advert: advert}}, scanner)
        when other_id != scanner.id and not is_nil(advert) do
     if scanner.scanning do
       send(scanner.owner, {:ble_discovered, scanner.adapter, advert})
     end
 
-    state
+    :ok
   end
 
-  defp discover(_entry, _scanner, state), do: state
+  defp discover(_entry, _scanner), do: :ok
 
   defp chunks(data, nil), do: [data]
 

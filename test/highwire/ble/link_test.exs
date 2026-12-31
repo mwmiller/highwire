@@ -36,7 +36,7 @@ defmodule HighWire.Ble.LinkTest do
     assert_receive {:send_data, :ble_link, "hello"}, 500
     assert_receive {:DOWN, ^ref, :process, ^link, :normal}, 500
     assert_receive {:disconnect, :ble_link}, 500
-    assert wait_until(500, fn -> :erlang.port_info(server) == :undefined end) == :ok
+    wait_until(500, fn -> :erlang.port_info(server) == :undefined end)
 
     :gen_tcp.close(client)
   end

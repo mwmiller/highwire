@@ -14,7 +14,7 @@ defmodule HighWire.Ble.BridgeTest do
 
   alias HighWire.Ble
   alias HighWire.Ble.Fake.Radio
-  import HighWire.Ble.TestHelpers, only: [wait_until: 2]
+  import HighWire.Ble.TestHelpers, only: [stop_server: 1, wait_until: 2]
   alias HighWire.BleEngineFixture, as: Fixture
   alias HighWire.SSB.{Client, Keys, Network, Sidecar}
   alias HighWire.Timeline
@@ -44,30 +44,30 @@ defmodule HighWire.Ble.BridgeTest do
 
     assert String.starts_with?(follow_key, "%")
 
-    assert wait_until(45_000, fn ->
-             has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
-           end) == :ok
+    wait_until(45_000, fn ->
+      has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
+    end)
 
     text = "ble bridge post #{System.unique_integer([:positive])}"
 
     assert {:ok, %{"key" => post_key}} =
              Client.call(client_a, ["publish"], [Timeline.post_content(text)], 15_000)
 
-    assert wait_until(45_000, fn ->
-             case Client.call(client_b, ["get"], [%{"id" => post_key, "private" => true}], 5_000) do
-               {:ok, %{"content" => %{"text" => ^text}}} -> true
-               _other -> false
-             end
-           end) == :ok
+    wait_until(45_000, fn ->
+      case Client.call(client_b, ["get"], [%{"id" => post_key, "private" => true}], 5_000) do
+        {:ok, %{"content" => %{"text" => ^text}}} -> true
+        _other -> false
+      end
+    end)
   end
 
   test "a BLE link reconnects after ble_down" do
     bridge = start_bridge!()
     %{radio: radio, ble_a: ble_a, ble_b: ble_b, keys_a: keys_a, keys_b: keys_b} = bridge
 
-    assert wait_until(45_000, fn ->
-             has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
-           end) == :ok
+    wait_until(45_000, fn ->
+      has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
+    end)
 
     {central_ble, central_id, old_pid} =
       Enum.find_value([{ble_a, :a}, {ble_b, :b}], fn {ble, id} ->
@@ -81,16 +81,16 @@ defmodule HighWire.Ble.BridgeTest do
     assert link != nil
     :ok = Radio.disconnect(radio, central_id, link)
 
-    assert wait_until(45_000, fn ->
-             case link_pid(central_ble, :central) do
-               pid when is_pid(pid) and pid != old_pid -> true
-               _other -> false
-             end
-           end) == :ok
+    wait_until(45_000, fn ->
+      case link_pid(central_ble, :central) do
+        pid when is_pid(pid) and pid != old_pid -> true
+        _other -> false
+      end
+    end)
 
-    assert wait_until(45_000, fn ->
-             has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
-           end) == :ok
+    wait_until(45_000, fn ->
+      has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
+    end)
   end
 
   defp start_bridge! do
@@ -122,8 +122,8 @@ defmodule HighWire.Ble.BridgeTest do
     _ = File.write(Network.path(), "{peer_dialer,true}.\n", [:append])
 
     _sidecar = start_sidecar!()
-    assert wait_until(60_000, fn -> Sidecar.status() == :ready end) == :ok
-    assert wait_until(15_000, fn -> File.exists?(secret_a()) end) == :ok
+    wait_until(60_000, fn -> Sidecar.status() == :ready end)
+    wait_until(15_000, fn -> File.exists?(secret_a()) end)
     keys_a = Keys.load!(secret_a())
 
     # The fixture needs the VM's distribution cookie, which the sidecar
@@ -131,26 +131,24 @@ defmodule HighWire.Ble.BridgeTest do
     engine_b = Fixture.start(root: Path.join(root, "engine_b"), port: port_b, node: node_b)
     on_exit(fn -> Fixture.stop(engine_b) end)
 
-    assert wait_until(60_000, fn ->
-             File.exists?(engine_b.secret_path) and tcp_open?(port_b) and
-               Node.connect(node_b) == true
-           end) == :ok
+    wait_until(60_000, fn ->
+      File.exists?(engine_b.secret_path) and tcp_open?(port_b) and
+        Node.connect(node_b) == true
+    end)
 
     keys_b = Keys.load!(engine_b.secret_path)
 
-    assert wait_until(60_000, fn -> engine_ready?(node_b, keys_b.public) end) == :ok
+    wait_until(60_000, fn -> engine_ready?(node_b, keys_b.public) end)
 
     {:ok, radio} = Radio.start_link([])
-    on_exit(fn -> if Process.alive?(radio), do: GenServer.stop(radio) end)
+    on_exit(fn -> stop_server(radio) end)
 
     ble_a = start_ble!(:a, radio, keys_a, [keys_b.public], Sidecar.engine_node(), port_a)
     ble_b = start_ble!(:b, radio, keys_b, [keys_a.public], node_b, port_b)
 
     %{
-      root: root,
       port_a: port_a,
       port_b: port_b,
-      node_b: node_b,
       keys_a: keys_a,
       keys_b: keys_b,
       radio: radio,

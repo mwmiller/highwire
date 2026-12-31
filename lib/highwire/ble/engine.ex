@@ -17,10 +17,6 @@ defmodule HighWire.Ble.Engine do
   @default_dial_timeout 60_000
   @check_timeout 5_000
 
-  @doc "The engine node to use, from options or the sidecar."
-  @spec engine_node(keyword()) :: atom() | nil
-  def engine_node(opts \\ []), do: Keyword.get(opts, :node, Sidecar.engine_node())
-
   @doc "Open a TCP connection to the local erlbutt listener."
   @spec inbound_connect(non_neg_integer()) ::
           {:ok, :gen_tcp.socket()} | {:error, term()}
@@ -54,6 +50,8 @@ defmodule HighWire.Ble.Engine do
       start_peer(node, port, raw_key, timeout)
     end
   end
+
+  defp engine_node(opts), do: Keyword.get(opts, :node, Sidecar.engine_node())
 
   defp start_peer(node, port, raw_key, timeout) do
     case erpc_call(node, :ssb_peer, :start, [{127, 0, 0, 1}, port, raw_key], timeout) do
