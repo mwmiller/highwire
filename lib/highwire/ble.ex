@@ -428,12 +428,14 @@ defmodule HighWire.Ble do
 
   defp outbound_up(state, key, ble_link, attempt) do
     case Map.get(state.pending, key) do
-      %{attempt: ^attempt} = pending when is_nil(pending.ble_link) ->
+      %{attempt: ^attempt, ble_link: nil} = pending ->
         accept_up(state, key, ble_link, pending)
 
-      _other ->
-        _ = state.adapter.disconnect(state.adapter_pid, ble_link)
+      %{attempt: ^attempt, ble_link: ^ble_link} ->
         state
+
+      _other ->
+        disconnect(state, ble_link)
     end
   end
 
@@ -479,7 +481,7 @@ defmodule HighWire.Ble do
 
   defp accepted(state, key, attempt, socket) do
     case Map.get(state.pending, key) do
-      %{attempt: ^attempt, listener: listener} = pending ->
+      %{attempt: ^attempt, sock: nil, listener: listener} = pending ->
         if listener, do: :gen_tcp.close(listener)
         state = put_in(state.pending[key], %{pending | listener: nil, sock: socket})
         maybe_start_link(state, key)
@@ -587,8 +589,7 @@ defmodule HighWire.Ble do
         start_link_on(state, key, ble_link, socket, :peripheral)
 
       {:error, _reason} ->
-        _ = state.adapter.disconnect(state.adapter_pid, ble_link)
-        state
+        disconnect(state, ble_link)
     end
   end
 
@@ -625,6 +626,10 @@ defmodule HighWire.Ble do
 
       {:error, _reason} ->
         :gen_tcp.close(socket)
+
+        state =
+          if role == :peripheral, do: disconnect(state, ble_link), else: state
+
         start_link_failed(state, key, role)
     end
   end
@@ -651,6 +656,11 @@ defmodule HighWire.Ble do
       _other ->
         state
     end
+  end
+
+  defp disconnect(state, ble_link) do
+    _ = state.adapter.disconnect(state.adapter_pid, ble_link)
+    state
   end
 
   defp start_link_failed(state, key, :central), do: fail_pending(state, key, :link_start_failed)

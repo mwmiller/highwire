@@ -344,6 +344,30 @@ defmodule HighWire.Ble.CoreTest do
     refute linked
   end
 
+  test "a failed peripheral link start disconnects the BLE link" do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: true])
+
+    on_exit(fn -> :gen_tcp.close(listener) end)
+    {:ok, port} = :inet.port(listener)
+
+    ble =
+      start_ble!(
+        connect_timeout: 5_000,
+        dial_timeout: 5_000,
+        engine_port: port,
+        link_start: fn _opts -> {:error, :boom} end
+      )
+
+    assert_receive {:stub_adapter, adapter_pid}, 500
+
+    send(ble, {:ble_up, adapter_pid, :inbound_link, %{key: <<2>>, role: :peripheral}})
+
+    assert_receive {:adapter_disconnect, :inbound_link}, 500
+    refute_receive {:adapter_disconnect, :inbound_link}, 100
+    assert Ble.status(ble).links == []
+  end
+
   test "a late ble_failed with a stale attempt does not fail a newer pending dial" do
     ble = start_ble!(connect_timeout: 5_000, dial_timeout: 5_000, retry_base_ms: 60)
 
@@ -403,6 +427,56 @@ defmodule HighWire.Ble.CoreTest do
     %{attempt: attempt, sock: sock} = :sys.get_state(ble).pending |> Map.fetch!(<<1>>)
     assert attempt == first
     assert sock == nil
+  end
+
+  test "a second ble_accepted for the same attempt closes the new socket" do
+    ble = start_ble!(connect_timeout: 5_000, dial_timeout: 5_000)
+
+    assert_receive {:connect_attempt, <<1>>}, 500
+    %{attempt: attempt} = :sys.get_state(ble).pending |> Map.fetch!(<<1>>)
+
+    first = socket_owned_by(ble)
+    second = socket_owned_by(ble)
+
+    send(ble, {:ble_accepted, <<1>>, attempt, first})
+
+    wait_until(500, fn ->
+      :sys.get_state(ble).pending |> Map.fetch!(<<1>>) |> Map.fetch!(:sock) == first
+    end)
+
+    send(ble, {:ble_accepted, <<1>>, attempt, second})
+
+    wait_until(500, fn -> :erlang.port_info(second) == :undefined end)
+    %{sock: sock} = :sys.get_state(ble).pending |> Map.fetch!(<<1>>)
+    assert sock == first
+    assert :erlang.port_info(first) != :undefined
+  end
+
+  test "a duplicate central ble_up for the same attempt is ignored" do
+    ble = start_ble!(connect_timeout: 5_000, dial_timeout: 5_000)
+
+    assert_receive {:stub_adapter, adapter_pid}, 500
+    assert_receive {:connect_attempt, <<1>>}, 500
+
+    :sys.replace_state(ble, fn state ->
+      pending = Map.fetch!(state.pending, <<1>>)
+      put_in(state, [:pending, <<1>>], %{pending | ble_link: :ble_link})
+    end)
+
+    %{attempt: attempt} = :sys.get_state(ble).pending |> Map.fetch!(<<1>>)
+
+    send(
+      ble,
+      {:ble_up, adapter_pid, :ble_link, %{key: <<1>>, role: :central, attempt: attempt}}
+    )
+
+    refute_receive {:adapter_disconnect, :ble_link}, 100
+
+    %{attempt: kept_attempt, ble_link: kept_link} =
+      :sys.get_state(ble).pending |> Map.fetch!(<<1>>)
+
+    assert kept_attempt == attempt
+    assert kept_link == :ble_link
   end
 
   test "a shutdown signal runs terminate and stops the adapter" do
