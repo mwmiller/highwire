@@ -14,6 +14,7 @@ defmodule HighWire.Ble.BridgeTest do
 
   alias HighWire.Ble
   alias HighWire.Ble.Fake.Radio
+  import HighWire.Ble.TestHelpers, only: [wait_until: 2]
   alias HighWire.BleEngineFixture, as: Fixture
   alias HighWire.SSB.{Client, Keys, Network, Sidecar}
   alias HighWire.Timeline
@@ -26,6 +27,73 @@ defmodule HighWire.Ble.BridgeTest do
   end
 
   test "two erlbutt nodes replicate through the loopback bridge" do
+    bridge = start_bridge!()
+    %{port_a: port_a, port_b: port_b, keys_a: keys_a, keys_b: keys_b} = bridge
+    %{ble_a: ble_a, ble_b: ble_b} = bridge
+
+    client_a = start_client!(port_a, keys_a)
+    client_b = start_client!(port_b, keys_b)
+
+    assert {:ok, %{"key" => follow_key}} =
+             Client.call(
+               client_b,
+               ["publish"],
+               [Timeline.contact_content(keys_a.id, true)],
+               15_000
+             )
+
+    assert String.starts_with?(follow_key, "%")
+
+    assert wait_until(45_000, fn ->
+             has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
+           end) == :ok
+
+    text = "ble bridge post #{System.unique_integer([:positive])}"
+
+    assert {:ok, %{"key" => post_key}} =
+             Client.call(client_a, ["publish"], [Timeline.post_content(text)], 15_000)
+
+    assert wait_until(45_000, fn ->
+             case Client.call(client_b, ["get"], [%{"id" => post_key, "private" => true}], 5_000) do
+               {:ok, %{"content" => %{"text" => ^text}}} -> true
+               _other -> false
+             end
+           end) == :ok
+  end
+
+  test "a BLE link reconnects after ble_down" do
+    bridge = start_bridge!()
+    %{radio: radio, ble_a: ble_a, ble_b: ble_b, keys_a: keys_a, keys_b: keys_b} = bridge
+
+    assert wait_until(45_000, fn ->
+             has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
+           end) == :ok
+
+    {central_ble, central_id, old_pid} =
+      Enum.find_value([{ble_a, :a}, {ble_b, :b}], fn {ble, id} ->
+        case link_pid(ble, :central) do
+          pid when is_pid(pid) -> {ble, id, pid}
+          _other -> nil
+        end
+      end)
+
+    link = radio_link(radio, central_id)
+    assert link != nil
+    :ok = Radio.disconnect(radio, central_id, link)
+
+    assert wait_until(45_000, fn ->
+             case link_pid(central_ble, :central) do
+               pid when is_pid(pid) and pid != old_pid -> true
+               _other -> false
+             end
+           end) == :ok
+
+    assert wait_until(45_000, fn ->
+             has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
+           end) == :ok
+  end
+
+  defp start_bridge! do
     root = Path.join(System.tmp_dir!(), "hw-ble-#{System.unique_integer([:positive])}")
     File.mkdir_p!(root)
     previous_ssb = Application.get_env(:highwire, :ssb)
@@ -78,34 +146,17 @@ defmodule HighWire.Ble.BridgeTest do
     ble_a = start_ble!(:a, radio, keys_a, [keys_b.public], Sidecar.engine_node(), port_a)
     ble_b = start_ble!(:b, radio, keys_b, [keys_a.public], node_b, port_b)
 
-    client_a = start_client!(port_a, keys_a)
-    client_b = start_client!(port_b, keys_b)
-
-    assert {:ok, %{"key" => follow_key}} =
-             Client.call(
-               client_b,
-               ["publish"],
-               [Timeline.contact_content(keys_a.id, true)],
-               15_000
-             )
-
-    assert String.starts_with?(follow_key, "%")
-
-    assert wait_until(45_000, fn ->
-             has_link?(ble_a, keys_b.public) and has_link?(ble_b, keys_a.public)
-           end) == :ok
-
-    text = "ble bridge post #{System.unique_integer([:positive])}"
-
-    assert {:ok, %{"key" => post_key}} =
-             Client.call(client_a, ["publish"], [Timeline.post_content(text)], 15_000)
-
-    assert wait_until(45_000, fn ->
-             case Client.call(client_b, ["get"], [%{"id" => post_key, "private" => true}], 5_000) do
-               {:ok, %{"content" => %{"text" => ^text}}} -> true
-               _other -> false
-             end
-           end) == :ok
+    %{
+      root: root,
+      port_a: port_a,
+      port_b: port_b,
+      node_b: node_b,
+      keys_a: keys_a,
+      keys_b: keys_b,
+      radio: radio,
+      ble_a: ble_a,
+      ble_b: ble_b
+    }
   end
 
   defp start_ble!(id, radio, keys, known_keys, engine_node, engine_port) do
@@ -158,6 +209,27 @@ defmodule HighWire.Ble.BridgeTest do
     |> Enum.any?(&(&1.key == key))
   end
 
+  defp link_pid(ble, role) do
+    ble
+    |> :sys.get_state()
+    |> Map.fetch!(:links)
+    |> Map.values()
+    |> Enum.find_value(fn
+      %{role: ^role, pid: pid} -> pid
+      _other -> nil
+    end)
+  end
+
+  defp radio_link(radio, id) do
+    radio
+    |> :sys.get_state()
+    |> Map.fetch!(:links)
+    |> Enum.find_value(fn
+      {link, %{from: ^id}} -> link
+      _other -> nil
+    end)
+  end
+
   defp start_sidecar!(attempts \\ 50) do
     case Supervisor.start_child(HighWire.Supervisor, Sidecar.child_spec([])) do
       {:ok, pid} ->
@@ -196,25 +268,6 @@ defmodule HighWire.Ble.BridgeTest do
 
       {:error, _reason} ->
         false
-    end
-  end
-
-  defp wait_until(timeout, fun) do
-    deadline = System.monotonic_time(:millisecond) + timeout
-    wait_loop(deadline, fun)
-  end
-
-  defp wait_loop(deadline, fun) do
-    cond do
-      fun.() ->
-        :ok
-
-      System.monotonic_time(:millisecond) > deadline ->
-        :timeout
-
-      true ->
-        Process.sleep(100)
-        wait_loop(deadline, fun)
     end
   end
 end
