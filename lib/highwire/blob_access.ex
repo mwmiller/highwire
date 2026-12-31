@@ -173,37 +173,41 @@ defmodule HighWire.BlobAccess do
 
   defp recover(path, table, reason) do
     if corrupt_file?(reason) and File.regular?(path) do
-      backup = backup_path(path)
-
-      case File.rename(path, backup) do
-        :ok ->
-          Logger.warning(
-            "blob access: #{inspect(path)} is corrupt (#{inspect(reason)}). " <>
-              "Moved it to #{inspect(backup)} and started with an empty table."
-          )
-
-          case open_and_check(path, table) do
-            {:ok, state} ->
-              state
-
-            {:error, again} ->
-              Logger.warning(
-                "blob access: cannot open a new #{inspect(path)}: #{inspect(again)}; the access table is off."
-              )
-
-              @closed
-          end
-
-        {:error, move_reason} ->
-          Logger.warning(
-            "blob access: cannot open #{inspect(path)}: #{inspect(reason)}; cannot move it aside: #{inspect(move_reason)}"
-          )
-
-          @closed
-      end
+      move_aside(path, table, reason)
     else
       Logger.warning("blob access: cannot open #{inspect(path)}: #{inspect(reason)}")
       @closed
+    end
+  end
+
+  defp move_aside(path, table, reason) do
+    backup = backup_path(path)
+
+    case File.rename(path, backup) do
+      :ok ->
+        Logger.warning(
+          "blob access: #{inspect(path)} is corrupt (#{inspect(reason)}). " <>
+            "Moved it to #{inspect(backup)} and started with an empty table."
+        )
+
+        case open_and_check(path, table) do
+          {:ok, state} ->
+            state
+
+          {:error, again} ->
+            Logger.warning(
+              "blob access: cannot open a new #{inspect(path)}: #{inspect(again)}; the access table is off."
+            )
+
+            @closed
+        end
+
+      {:error, move_reason} ->
+        Logger.warning(
+          "blob access: cannot open #{inspect(path)}: #{inspect(reason)}; cannot move it aside: #{inspect(move_reason)}"
+        )
+
+        @closed
     end
   end
 
