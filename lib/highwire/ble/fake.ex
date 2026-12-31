@@ -23,7 +23,7 @@ defmodule HighWire.Ble.Fake do
   def advertise(pid, advert), do: GenServer.call(pid, {:advertise, advert})
 
   @impl HighWire.Ble.Adapter
-  def connect(pid, key), do: GenServer.call(pid, {:connect, key})
+  def connect(pid, key, _timeout, attempt), do: GenServer.call(pid, {:connect, key, attempt})
 
   @impl HighWire.Ble.Adapter
   def disconnect(pid, link), do: GenServer.call(pid, {:disconnect, link})
@@ -50,8 +50,8 @@ defmodule HighWire.Ble.Fake do
     {:reply, Radio.advertise(state.radio, state.id, advert), state}
   end
 
-  def handle_call({:connect, key}, _from, state) do
-    {:reply, Radio.connect(state.radio, state.id, key), state}
+  def handle_call({:connect, key, attempt}, _from, state) do
+    {:reply, Radio.connect(state.radio, state.id, key, attempt), state}
   end
 
   def handle_call({:disconnect, link}, _from, state) do

@@ -11,6 +11,11 @@ defmodule HighWire.Ble do
   connect to our own erlbutt listener. Outbound is off when there is no
   engine node, and turns off when erpc answers `:no_engine`.
 
+  A pending dial has a per-attempt reference, so a late dial result is
+  ignored. A pending dial that does not finish in time fails and backs
+  off. A peer that erlbutt already holds (for example over TCP) is
+  skipped and tried again after the retry base delay.
+
   Options:
 
     * `adapter:` - adapter module (see `HighWire.Ble.Adapter`)
@@ -20,6 +25,18 @@ defmodule HighWire.Ble do
     * `known_keys:` - raw public keys we may dial
     * `engine_node:` / `engine_port:` - defaults from `Sidecar`
     * `dial_timeout:` - erpc timeout for the dial task
+    * `connect_timeout:` - timeout for the BLE connect, in milliseconds
+    * `pending_timeout:` - total timeout for a pending dial after the
+      BLE link is up, in milliseconds
+    * `max_dials:` - most BLE dials in flight at once (default 3)
+    * `retry_base_ms:` - wait before retrying a failed dial, in
+      milliseconds (default 30_000)
+    * `retry_max_ms:` - longest wait between retries of one key, in
+      milliseconds (default 300_000)
+    * `listen:` - function that opens the loopback listener (default
+      `:gen_tcp.listen/2`), for tests
+    * `link_start:` - function that starts a link process (default
+      `&Link.start_link/1`), for tests
     * `name:` - optional process name
   """
 
@@ -29,6 +46,8 @@ defmodule HighWire.Ble do
   alias HighWire.SSB.Sidecar
 
   @default_dial_timeout 60_000
+  @default_connect_timeout 30_000
+  @pending_margin 10_000
 
   def start_link(opts) do
     case Keyword.get(opts, :name) do
@@ -50,6 +69,7 @@ defmodule HighWire.Ble do
       adapter.start_link(Keyword.merge(adapter_opts, owner: self(), public_key: public_key))
 
     engine_node = Keyword.get(opts, :engine_node, Sidecar.engine_node())
+    dial_timeout = Keyword.get(opts, :dial_timeout, @default_dial_timeout)
 
     state = %{
       adapter: adapter,
@@ -59,11 +79,19 @@ defmodule HighWire.Ble do
       engine_node: engine_node,
       engine_port: Keyword.get(opts, :engine_port, Sidecar.port()),
       outbound: not is_nil(engine_node),
-      dial_timeout: Keyword.get(opts, :dial_timeout, @default_dial_timeout),
+      connect_timeout: Keyword.get(opts, :connect_timeout, @default_connect_timeout),
+      dial_timeout: dial_timeout,
+      pending_timeout: Keyword.get(opts, :pending_timeout, dial_timeout + @pending_margin),
       policy: Policy.new(Keyword.take(opts, [:max_dials, :retry_base_ms, :retry_max_ms])),
+      listen: Keyword.get(opts, :listen, &:gen_tcp.listen/2),
+      link_start: Keyword.get(opts, :link_start, &Link.start_link/1),
       nearby: MapSet.new(),
+      skipped: %{},
+      retry_timer: nil,
+      retry_at: nil,
       links: %{},
-      pending: %{}
+      pending: %{},
+      early: %{}
     }
 
     send(self(), :start_ble)
@@ -103,10 +131,10 @@ defmodule HighWire.Ble do
   end
 
   def handle_info(
-        {:ble_up, adapter_pid, ble_link, %{key: key, role: :central}},
+        {:ble_up, adapter_pid, ble_link, %{key: key, role: :central} = info},
         %{adapter_pid: adapter_pid} = state
       ) do
-    {:noreply, outbound_up(state, key, ble_link)}
+    {:noreply, outbound_up(state, key, ble_link, Map.get(info, :attempt))}
   end
 
   def handle_info(
@@ -116,33 +144,74 @@ defmodule HighWire.Ble do
     {:noreply, inbound_up(state, key, ble_link)}
   end
 
-  def handle_info({:ble_failed, adapter_pid, key, _reason}, %{adapter_pid: adapter_pid} = state) do
-    {:noreply, fail_pending(state, key, :connect_failed)}
+  def handle_info(
+        {:ble_failed, adapter_pid, key, _reason, attempt},
+        %{adapter_pid: adapter_pid} = state
+      ) do
+    {:noreply, fail_if_attempt(state, key, attempt, :connect_failed)}
   end
 
   def handle_info({:ble_data, adapter_pid, ble_link, data}, %{adapter_pid: adapter_pid} = state) do
     case Map.get(state.links, ble_link) do
-      %{pid: pid} -> Link.ble_data(pid, data)
-      nil -> :ok
-    end
+      %{pid: pid} ->
+        Link.ble_data(pid, data)
+        {:noreply, state}
 
-    {:noreply, state}
+      nil ->
+        if pending_by_link(state, ble_link) do
+          early = Map.update(state.early, ble_link, [data], &[data | &1])
+          {:noreply, %{state | early: early}}
+        else
+          {:noreply, state}
+        end
+    end
   end
 
   def handle_info({:ble_down, adapter_pid, ble_link, reason}, %{adapter_pid: adapter_pid} = state) do
     {:noreply, ble_down(state, ble_link, reason)}
   end
 
-  def handle_info({:ble_accepted, key, socket}, state) do
-    {:noreply, accepted(state, key, socket)}
+  def handle_info({:ble_accepted, key, attempt, socket}, state) do
+    {:noreply, accepted(state, key, attempt, socket)}
   end
 
-  def handle_info({:ble_dial_result, key, result}, state) do
-    {:noreply, dial_result(state, key, result)}
+  def handle_info({:ble_dial_result, attempt, key, result}, state) do
+    {:noreply, dial_result(state, key, attempt, result)}
+  end
+
+  def handle_info({:connect_timeout, key, attempt}, state) do
+    case Map.get(state.pending, key) do
+      %{attempt: ^attempt, ble_link: nil} ->
+        {:noreply, maybe_dial(fail_pending(state, key, :timeout))}
+
+      _other ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:pending_timeout, key, attempt}, state) do
+    case Map.get(state.pending, key) do
+      %{attempt: ^attempt, ble_link: ble_link} when not is_nil(ble_link) ->
+        {:noreply, maybe_dial(fail_pending(state, key, :timeout))}
+
+      _other ->
+        {:noreply, state}
+    end
   end
 
   def handle_info(:retry_dials, state) do
-    {:noreply, maybe_dial(state)}
+    state = maybe_dial(%{state | retry_timer: nil, retry_at: nil})
+    {:noreply, schedule_next_retry(state)}
+  end
+
+  def handle_info({:expire_skip, key, ref}, state) do
+    case Map.get(state.skipped, key) do
+      %{ref: ^ref} ->
+        {:noreply, maybe_dial(%{state | skipped: Map.delete(state.skipped, key)})}
+
+      _other ->
+        {:noreply, state}
+    end
   end
 
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
@@ -153,8 +222,18 @@ defmodule HighWire.Ble do
 
   @impl true
   def terminate(_reason, state) do
+    pending_links =
+      state.pending
+      |> Map.values()
+      |> Enum.map(& &1.ble_link)
+      |> Enum.reject(&is_nil/1)
+      |> MapSet.new()
+
     Enum.each(state.pending, fn {_key, pending} -> cleanup_pending(state, pending) end)
-    Enum.each(state.links, fn {_ble_link, link} -> stop_link(link.pid) end)
+
+    Enum.each(state.links, fn {ble_link, link} ->
+      unless MapSet.member?(pending_links, ble_link), do: stop_link(link.pid)
+    end)
 
     if Process.alive?(state.adapter_pid) do
       try do
@@ -170,28 +249,43 @@ defmodule HighWire.Ble do
   # -- outbound -----------------------------------------------------------
 
   defp maybe_dial(state) do
-    if state.outbound do
-      now = System.monotonic_time(:millisecond)
+    if state.outbound, do: dial_next(state), else: state
+  end
 
-      nearby =
-        state.nearby
-        |> MapSet.to_list()
-        |> Enum.filter(&(state.public_key < &1))
+  defp dial_next(state), do: dial_next(state, MapSet.new())
 
-      keys = Policy.choose(state.policy, nearby, state.known, connected_keys(state), now)
-      Enum.reduce(keys, state, &start_dial(&2, &1, now))
-    else
-      state
+  defp dial_next(state, tried) do
+    now = System.monotonic_time(:millisecond)
+
+    nearby =
+      state.nearby
+      |> MapSet.to_list()
+      |> Enum.reject(&MapSet.member?(tried, &1))
+      |> Enum.filter(&(state.public_key < &1))
+
+    case Policy.choose(state.policy, nearby, state.known, connected_keys(state), now) do
+      [] ->
+        state
+
+      keys ->
+        state = Enum.reduce(keys, state, &start_dial(&2, &1, now))
+        tried = Enum.reduce(keys, tried, &MapSet.put(&2, &1))
+
+        if Enum.any?(keys, &Policy.inflight?(state.policy, &1)) do
+          dial_next(state, tried)
+        else
+          state
+        end
     end
   end
 
   defp connected_keys(state) do
     link_keys = Map.values(state.links) |> Enum.map(& &1.key)
-    MapSet.new(link_keys ++ Map.keys(state.pending))
+    MapSet.new(link_keys ++ Map.keys(state.skipped))
   end
 
   defp start_dial(state, key, now) do
-    case :gen_tcp.listen(0, [
+    case state.listen.(0, [
            :binary,
            ip: {127, 0, 0, 1},
            active: false,
@@ -200,10 +294,22 @@ defmodule HighWire.Ble do
          ]) do
       {:ok, listener} ->
         {:ok, port} = :inet.port(listener)
+        attempt = make_ref()
         owner = self()
-        spawn(fn -> accept_once(listener, key, owner) end)
+        spawn(fn -> accept_once(listener, key, attempt, owner) end)
 
-        pending = %{listener: listener, port: port, ble_link: nil, sock: nil}
+        timer =
+          Process.send_after(self(), {:connect_timeout, key, attempt}, state.connect_timeout)
+
+        pending = %{
+          listener: listener,
+          port: port,
+          ble_link: nil,
+          sock: nil,
+          attempt: attempt,
+          timer: timer,
+          linked: false
+        }
 
         state = %{
           state
@@ -211,21 +317,22 @@ defmodule HighWire.Ble do
             policy: Policy.dial_started(state.policy, key)
         }
 
-        case state.adapter.connect(state.adapter_pid, key) do
+        case state.adapter.connect(state.adapter_pid, key, state.connect_timeout, attempt) do
           :ok -> state
-          {:error, _reason} -> fail_pending(state, key, :connect_failed)
+          {:error, _reason} -> maybe_dial(fail_pending(state, key, :connect_failed))
         end
 
       {:error, _reason} ->
-        %{state | policy: Policy.dial_failed(state.policy, key, now)}
+        state = %{state | policy: Policy.dial_failed(state.policy, key, now)}
+        schedule_retry(state, key)
     end
   end
 
-  defp accept_once(listener, key, owner) do
+  defp accept_once(listener, key, attempt, owner) do
     case :gen_tcp.accept(listener) do
       {:ok, socket} ->
         case :gen_tcp.controlling_process(socket, owner) do
-          :ok -> send(owner, {:ble_accepted, key, socket})
+          :ok -> send(owner, {:ble_accepted, key, attempt, socket})
           {:error, _reason} -> :gen_tcp.close(socket)
         end
 
@@ -234,41 +341,67 @@ defmodule HighWire.Ble do
     end
   end
 
-  defp outbound_up(state, key, ble_link) do
+  defp outbound_up(state, key, ble_link, attempt) do
     case Map.get(state.pending, key) do
-      nil ->
-        _ = state.adapter.disconnect(state.adapter_pid, ble_link)
-        state
+      %{attempt: ^attempt} = pending when is_nil(pending.ble_link) ->
+        accept_up(state, key, ble_link, pending)
 
-      pending ->
-        state = put_in(state.pending[key], %{pending | ble_link: ble_link})
-        state = maybe_start_link(state, key)
-        start_dial_task(state, key, pending.port)
+      _other ->
+        _ = state.adapter.disconnect(state.adapter_pid, ble_link)
         state
     end
   end
 
-  defp start_dial_task(state, key, loopback_port) do
+  defp accept_up(state, key, ble_link, pending) do
+    cancel_timer(pending.timer)
+
+    timer =
+      Process.send_after(
+        self(),
+        {:pending_timeout, key, pending.attempt},
+        state.pending_timeout
+      )
+
+    pending = %{pending | ble_link: ble_link, timer: timer}
+    state = put_in(state.pending[key], pending)
+    state = maybe_start_link(state, key)
+
+    if Map.has_key?(state.pending, key) do
+      start_dial_task(state, key, pending.port, pending.attempt)
+    end
+
+    state
+  end
+
+  defp start_dial_task(state, key, loopback_port, attempt) do
     parent = self()
     node = state.engine_node
     timeout = state.dial_timeout
 
     spawn(fn ->
-      result = Engine.dial(loopback_port, key, node: node, timeout: timeout)
-      send(parent, {:ble_dial_result, key, result})
+      result =
+        try do
+          Engine.dial(loopback_port, key, node: node, timeout: timeout)
+        rescue
+          _error -> {:error, :dial_failed}
+        catch
+          _kind, _reason -> {:error, :dial_failed}
+        end
+
+      send(parent, {:ble_dial_result, attempt, key, result})
     end)
   end
 
-  defp accepted(state, key, socket) do
+  defp accepted(state, key, attempt, socket) do
     case Map.get(state.pending, key) do
-      nil ->
-        :gen_tcp.close(socket)
-        state
-
-      %{listener: listener} = pending ->
+      %{attempt: ^attempt, listener: listener} = pending ->
         if listener, do: :gen_tcp.close(listener)
         state = put_in(state.pending[key], %{pending | listener: nil, sock: socket})
         maybe_start_link(state, key)
+
+      _other ->
+        :gen_tcp.close(socket)
+        state
     end
   end
 
@@ -282,32 +415,82 @@ defmodule HighWire.Ble do
     end
   end
 
-  defp dial_result(state, key, {:ok, _pid}) do
-    if Map.has_key?(state.pending, key) do
-      state = %{state | pending: Map.delete(state.pending, key)}
-      %{state | policy: Policy.dial_ok(state.policy, key)}
-    else
-      state
+  defp dial_result(state, key, attempt, result) do
+    case Map.get(state.pending, key) do
+      %{attempt: ^attempt} = pending ->
+        case result do
+          {:ok, _pid} ->
+            cancel_timer(pending.timer)
+            state = %{state | pending: Map.delete(state.pending, key)}
+            state = %{state | policy: Policy.dial_ok(state.policy, key)}
+            maybe_dial(state)
+
+          {:error, :already_connected} ->
+            maybe_dial(skip_pending(state, key, pending))
+
+          {:error, reason} ->
+            maybe_dial(fail_pending(state, key, reason))
+
+          _other ->
+            maybe_dial(fail_pending(state, key, :dial_failed))
+        end
+
+      _other ->
+        state
     end
   end
 
-  defp dial_result(state, key, {:error, reason}) do
-    state = fail_pending(state, key, reason)
-    if reason == :no_engine, do: %{state | outbound: false}, else: state
+  defp skip_pending(state, key, pending) do
+    cancel_timer(pending.timer)
+    state = %{state | pending: Map.delete(state.pending, key)}
+    state = cleanup_pending(state, pending)
+    state = %{state | policy: Policy.dial_ok(state.policy, key)}
+    mark_skipped(state, key)
   end
 
-  defp dial_result(state, key, _other), do: dial_result(state, key, {:error, :dial_failed})
+  defp mark_skipped(state, key) do
+    case Map.get(state.skipped, key) do
+      %{timer: old_timer} -> cancel_timer(old_timer)
+      nil -> :ok
+    end
+
+    ref = make_ref()
+    timer = Process.send_after(self(), {:expire_skip, key, ref}, state.policy.retry_base_ms)
+    %{state | skipped: Map.put(state.skipped, key, %{timer: timer, ref: ref})}
+  end
 
   defp schedule_retry(state, key) do
     now = System.monotonic_time(:millisecond)
 
     case Policy.next_retry_at(state.policy, key) do
-      nil ->
-        state
+      nil -> state
+      next_at -> schedule_retry_at(state, next_at, now)
+    end
+  end
 
-      next_at ->
-        _timer = Process.send_after(self(), :retry_dials, max(next_at - now, 0))
-        state
+  defp schedule_next_retry(state) do
+    now = System.monotonic_time(:millisecond)
+
+    next_at =
+      state.policy.failures
+      |> Map.values()
+      |> Enum.map(& &1.next_at)
+      |> Enum.filter(&(&1 > now))
+      |> Enum.min(fn -> nil end)
+
+    case next_at do
+      nil -> state
+      next_at -> schedule_retry_at(state, next_at, now)
+    end
+  end
+
+  defp schedule_retry_at(state, next_at, now) do
+    if is_nil(state.retry_at) or next_at < state.retry_at do
+      cancel_timer(state.retry_timer)
+      timer = Process.send_after(self(), :retry_dials, max(next_at - now, 0))
+      %{state | retry_timer: timer, retry_at: next_at}
+    else
+      state
     end
   end
 
@@ -334,27 +517,59 @@ defmodule HighWire.Ble do
       socket: socket
     ]
 
-    case Link.start_link(opts) do
+    case state.link_start.(opts) do
       {:ok, pid} ->
         case :gen_tcp.controlling_process(socket, pid) do
           :ok ->
             Link.activate(pid)
             ref = Process.monitor(pid)
             link = %{pid: pid, ref: ref, key: key, role: role}
-            %{state | links: Map.put(state.links, ble_link, link)}
+
+            state = %{
+              state
+              | links: Map.put(state.links, ble_link, link),
+                early: flush_early(state.early, ble_link, pid)
+            }
+
+            mark_linked(state, key, ble_link)
 
           {:error, _reason} ->
             stop_link(pid)
-            _ = state.adapter.disconnect(state.adapter_pid, ble_link)
-            state
+            start_link_failed(mark_linked(state, key, ble_link), key, role)
         end
 
       {:error, _reason} ->
         :gen_tcp.close(socket)
-        _ = state.adapter.disconnect(state.adapter_pid, ble_link)
+        start_link_failed(state, key, role)
+    end
+  end
+
+  defp flush_early(early, ble_link, pid) do
+    case Map.pop(early, ble_link) do
+      {nil, _early} ->
+        early
+
+      {data, early} ->
+        data
+        |> Enum.reverse()
+        |> Enum.each(fn chunk -> Link.ble_data(pid, chunk) end)
+
+        early
+    end
+  end
+
+  defp mark_linked(state, key, ble_link) do
+    case Map.get(state.pending, key) do
+      %{ble_link: ^ble_link} = pending ->
+        %{state | pending: Map.put(state.pending, key, %{pending | linked: true})}
+
+      _other ->
         state
     end
   end
+
+  defp start_link_failed(state, key, :central), do: fail_pending(state, key, :link_start_failed)
+  defp start_link_failed(state, _key, :peripheral), do: state
 
   defp ble_down(state, ble_link, reason) do
     case Map.get(state.links, ble_link) do
@@ -365,7 +580,7 @@ defmodule HighWire.Ble do
       nil ->
         case pending_by_link(state, ble_link) do
           nil -> state
-          key -> fail_pending(state, key, :ble_down)
+          key -> maybe_dial(fail_pending(state, key, :ble_down))
         end
     end
   end
@@ -375,10 +590,13 @@ defmodule HighWire.Ble do
       {ble_link, _link} ->
         state = %{state | links: Map.delete(state.links, ble_link)}
 
-        case pending_by_link(state, ble_link) do
-          nil -> state
-          key -> fail_pending(state, key, :link_closed)
-        end
+        state =
+          case pending_by_link(state, ble_link) do
+            nil -> state
+            key -> fail_pending(state, key, :link_closed)
+          end
+
+        maybe_dial(state)
 
       nil ->
         state
@@ -392,6 +610,13 @@ defmodule HighWire.Ble do
     end)
   end
 
+  defp fail_if_attempt(state, key, attempt, reason) do
+    case Map.get(state.pending, key) do
+      %{attempt: ^attempt} -> maybe_dial(fail_pending(state, key, reason))
+      _other -> state
+    end
+  end
+
   defp fail_pending(state, key, reason) do
     now = System.monotonic_time(:millisecond)
 
@@ -400,10 +625,16 @@ defmodule HighWire.Ble do
         state
 
       pending ->
+        cancel_timer(pending.timer)
         state = %{state | pending: Map.delete(state.pending, key)}
-        cleanup_pending(state, pending)
+        state = cleanup_pending(state, pending)
         state = %{state | policy: Policy.dial_failed(state.policy, key, now)}
-        if reason == :no_engine, do: state, else: schedule_retry(state, key)
+
+        if reason == :no_engine do
+          %{state | outbound: false}
+        else
+          schedule_retry(state, key)
+        end
     end
   end
 
@@ -413,16 +644,34 @@ defmodule HighWire.Ble do
     case pending.ble_link do
       nil ->
         if pending.sock, do: :gen_tcp.close(pending.sock)
+        state
 
       ble_link ->
-        case Map.get(state.links, ble_link) do
-          %{pid: pid} -> stop_link(pid)
-          nil -> if pending.sock, do: :gen_tcp.close(pending.sock)
-        end
+        state = %{state | early: Map.delete(state.early, ble_link)}
 
-        _ = state.adapter.disconnect(state.adapter_pid, ble_link)
-        :ok
+        case Map.get(state.links, ble_link) do
+          %{pid: pid} ->
+            stop_link(pid)
+            state
+
+          nil ->
+            # `linked` is set when a Link process took the socket. If the
+            # link start then fails, stop_link/1 already ran Link.terminate,
+            # which did the adapter.disconnect, so skip it here.
+            unless pending.linked do
+              _ = state.adapter.disconnect(state.adapter_pid, ble_link)
+            end
+
+            state
+        end
     end
+  end
+
+  defp cancel_timer(nil), do: :ok
+
+  defp cancel_timer(timer) do
+    _ = Process.cancel_timer(timer)
+    :ok
   end
 
   defp stop_link(pid) do

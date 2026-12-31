@@ -3,7 +3,7 @@ defmodule HighWire.Ble.Fake.Radio do
   An in-memory BLE medium for tests.
 
   It keeps the endpoints (one per fake adapter), their advertisements
-  and scanning state, and the paired links. `connect/3` pairs the
+  and scanning state, and the paired links. `connect/4` pairs the
   connecting endpoint (central) with an advertising endpoint
   (peripheral). `send_data/4` delivers data to the other endpoint. An
   optional `chunk_size` splits every send into BLE-sized chunks.
@@ -18,7 +18,7 @@ defmodule HighWire.Ble.Fake.Radio do
 
   def advertise(radio, id, advert), do: GenServer.call(radio, {:advertise, id, advert})
   def scan(radio, id), do: GenServer.call(radio, {:scan, id})
-  def connect(radio, id, key), do: GenServer.call(radio, {:connect, id, key})
+  def connect(radio, id, key, attempt), do: GenServer.call(radio, {:connect, id, key, attempt})
 
   def send_data(radio, id, link, data),
     do: GenServer.call(radio, {:send, id, link, data})
@@ -62,14 +62,19 @@ defmodule HighWire.Ble.Fake.Radio do
     {:reply, :ok, state}
   end
 
-  def handle_call({:connect, id, key}, _from, state) do
+  def handle_call({:connect, id, key, attempt}, _from, state) do
+    central = Map.fetch!(state.endpoints, id)
+
     case target(state, id, key) do
       nil ->
         {:reply, {:error, :not_found}, state}
 
       peer ->
-        state = pair(state, state.endpoints[id], peer)
-        {:reply, :ok, state}
+        if linked?(state, central, peer) do
+          {:reply, {:error, :already_linked}, state}
+        else
+          {:reply, :ok, pair(state, central, peer, attempt)}
+        end
     end
   end
 
@@ -92,6 +97,7 @@ defmodule HighWire.Ble.Fake.Radio do
       %{from: ^id, peer_link: peer_link, peer_owner: peer_owner, peer_adapter: peer_adapter} ->
         state = %{state | links: Map.delete(Map.delete(state.links, link), peer_link)}
         send(peer_owner, {:ble_down, peer_adapter, peer_link, :closed})
+        notify_self_down(state, id, link)
         {:reply, :ok, state}
 
       _ ->
@@ -99,12 +105,19 @@ defmodule HighWire.Ble.Fake.Radio do
     end
   end
 
+  defp notify_self_down(state, id, link) do
+    case Map.get(state.endpoints, id) do
+      %{owner: owner, adapter: adapter} -> send(owner, {:ble_down, adapter, link, :closed})
+      nil -> :ok
+    end
+  end
+
   defp target(state, id, key) do
     Enum.find_value(state.endpoints, fn
-      {other_id, %{id: ^id}} when other_id == id ->
+      {_endpoint_id, %{id: ^id}} ->
         nil
 
-      {_other_id, %{public_key: ^key, advert: advert} = endpoint} when not is_nil(advert) ->
+      {_endpoint_id, %{public_key: ^key, advert: advert} = endpoint} when not is_nil(advert) ->
         endpoint
 
       _ ->
@@ -112,7 +125,14 @@ defmodule HighWire.Ble.Fake.Radio do
     end)
   end
 
-  defp pair(state, central, peripheral) do
+  defp linked?(state, a, b) do
+    Enum.any?(state.links, fn {_link, side} ->
+      (side.from == a.id and side.peer_adapter == b.adapter) or
+        (side.from == b.id and side.peer_adapter == a.adapter)
+    end)
+  end
+
+  defp pair(state, central, peripheral, attempt) do
     link_central = make_ref()
     link_peripheral = make_ref()
 
@@ -132,7 +152,8 @@ defmodule HighWire.Ble.Fake.Radio do
 
     send(
       central.owner,
-      {:ble_up, central.adapter, link_central, %{key: peripheral.public_key, role: :central}}
+      {:ble_up, central.adapter, link_central,
+       %{key: peripheral.public_key, role: :central, attempt: attempt}}
     )
 
     send(
