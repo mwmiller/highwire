@@ -225,19 +225,14 @@ defmodule HighWireWeb.ProfileLiveTest do
     # the only Follow button lives here: a profile page that never
     # registered would leave the heartbeat stopped while the press it
     # just took waits for someone to open a timeline again.
-    test "the profile holds the timeline active, and lets go when it is not read", %{conn: conn} do
+    test "the profile holds the timeline active, and lets go when it closes", %{conn: conn} do
       id = @id
       {:ok, view, _html} = live(conn, "/profile?id=" <> URI.encode_www_form(id))
 
       await_active(view.pid, true)
 
-      # The pair the TabActivity hook drives: an unfocused window stops
-      # the timers here exactly as it does on the timeline.
-      render_click(view, "tab-inactive", %{})
+      GenServer.stop(view.pid)
       await_active(view.pid, false)
-
-      render_click(view, "tab-active", %{})
-      await_active(view.pid, true)
     end
   end
 

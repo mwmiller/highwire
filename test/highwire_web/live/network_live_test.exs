@@ -1254,7 +1254,6 @@ defmodule HighWireWeb.NetworkLiveTest do
           profiles: %{},
           report: report,
           peer_meta: %{},
-          active: true,
           tick_timer: nil,
           network: :dev,
           own_engine: true,

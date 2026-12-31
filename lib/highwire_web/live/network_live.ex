@@ -26,11 +26,20 @@ defmodule HighWireWeb.NetworkLive do
   the same gossip pulse the rail badge breathes by.
 
   Read paths come from `HighWire.Timeline` (the shared client polls
-  `gossip.peers` + `admin.peers.known` every 11s while a tab is
-  active; this view refreshes every 7s). Write paths — the profile
+  `gossip.peers` + `admin.peers.known` every 11s while a page is
+  open; this view refreshes every 7s). Write paths — the profile
   switch and the dialer controls — go through `HighWire.SSB.Sidecar`
   and `HighWire.SSB.Admin` respectively; both answer asynchronously
   and surface their outcome in a status line.
+
+  The page shows two separate states, never one. The engine state comes
+  from `HighWire.SSB.Sidecar.status/0`: starting, ready, down, disabled,
+  or one of the import states. The feed state comes from
+  `HighWire.Timeline.snapshot/0`: ok, loading, connecting, or disabled.
+  The header dot and text lead with the engine state and add the feed
+  state when the engine is ready. The block under the heading states the
+  engine state in a sentence. The engine runs on this computer; neither
+  state says whether the internet is reachable.
   """
 
   use HighWireWeb, :live_view
@@ -126,7 +135,7 @@ defmodule HighWireWeb.NetworkLive do
      |> assign(:profiles, Map.get(payload, :profiles, %{}))
      |> assign(:report, report_or_seed(Timeline.network(), Timeline.peer_meta()))
      |> assign(:peer_meta, Timeline.peer_meta())
-     |> assign(active: true, tick_timer: tick_timer)
+     |> assign(:tick_timer, tick_timer)
      |> assign(selected: nil)
      |> assign(
        network: Network.current(),
@@ -156,7 +165,7 @@ defmodule HighWireWeb.NetworkLive do
     if socket.assigns.tick_timer, do: Process.cancel_timer(socket.assigns.tick_timer)
     socket = assign(socket, :tick_timer, nil)
 
-    if socket.assigns.active and connected?(socket) do
+    if connected?(socket) do
       Timeline.set_activity(self(), true)
       {status, payload} = Timeline.snapshot()
       peer_meta = Timeline.peer_meta()
@@ -164,6 +173,7 @@ defmodule HighWireWeb.NetworkLive do
       socket =
         socket
         |> assign(:status, status)
+        |> assign(:net_status, Sidecar.status())
         |> assign(:profiles, Map.get(payload, :profiles, %{}))
         |> assign(:report, report_or_seed(Timeline.network(), peer_meta))
         |> assign(:peer_meta, peer_meta)
@@ -283,27 +293,9 @@ defmodule HighWireWeb.NetworkLive do
 
   def handle_info(_other, socket), do: {:noreply, socket}
 
-  @impl true
-  def handle_event("tab-active", _params, socket) do
-    Timeline.set_activity(self(), true)
-
-    if socket.assigns.active do
-      {:noreply, socket}
-    else
-      send(self(), :tick)
-      {:noreply, assign(socket, :active, true)}
-    end
-  end
-
-  def handle_event("tab-inactive", _params, socket) do
-    Timeline.set_activity(self(), false)
-    if socket.assigns.tick_timer, do: Process.cancel_timer(socket.assigns.tick_timer)
-
-    {:noreply, socket |> assign(:active, false) |> assign(:tick_timer, nil)}
-  end
-
   # -- network profile switch ---------------------------------------------
 
+  @impl true
   def handle_event("switch_network", %{"network" => want}, socket)
       when want in ["dev", "mainnet"] do
     profile = String.to_existing_atom(want)
@@ -491,7 +483,7 @@ defmodule HighWireWeb.NetworkLive do
   # Weaker than an invite and safer than one: nothing here dials out or
   # trusts a pasted key, it only records where something lives on this
   # identity's own feed. The announce still goes through the engine's
-  # publish, which can block on a busy service, so it runs off-socket
+  # publish, which can block on a busy engine, so it runs off-socket
   # the same way redeeming does.
   def handle_event("add-peer", %{"peer" => address}, socket) do
     address = String.trim(address)
@@ -553,9 +545,10 @@ defmodule HighWireWeb.NetworkLive do
         :dial_now_disabled,
         assigns.dialing || report["seeded"] || report["enabled"] != true
       )
+      |> assign(:status_view, status_view(assigns.net_status, assigns.status))
 
     ~H"""
-    <Shell.app id="network-root" phx-hook="TabActivity" gossip={@gossip}>
+    <Shell.app id="network-root" gossip={@gossip}>
       <:rail>
         <Nav.rail_label>On this page</Nav.rail_label>
         <Nav.rail_link href="#which-network">Which network</Nav.rail_link>
@@ -572,10 +565,29 @@ defmodule HighWireWeb.NetworkLive do
         <div class="mx-auto max-w-2xl px-6 py-10">
           <div class="flex items-baseline gap-3">
             <h1 class="text-xl font-bold text-paper">Network</h1>
-            <span class="flex items-center gap-1.5 text-xs text-dim">
-              <span class={["h-2 w-2 rounded-full", status_dot(@status)]}></span>
-              {status_text(@status)}
+            <span
+              class="flex items-center gap-1.5 text-xs text-dim"
+              title={@status_view.note}
+            >
+              <span class={["h-2 w-2 rounded-full", @status_view.dot]}></span>
+              {@status_view.short}
             </span>
+          </div>
+
+          <div
+            id="engine-state"
+            role="status"
+            class="mt-4 rounded-lg border border-edge bg-panel px-4 py-3"
+          >
+            <p class="text-sm font-semibold text-paper">
+              {@status_view.title}
+            </p>
+            <p class="mt-1 text-sm text-dim">
+              {@status_view.detail}
+            </p>
+            <p :if={@status_view.link} class="mt-2 text-sm">
+              <a href="/import" class="text-accent hover:underline">Open the import page</a>
+            </p>
           </div>
 
           <%!-- Which network — the profile switcher. All network
@@ -1394,7 +1406,7 @@ defmodule HighWireWeb.NetworkLive do
   # of waiting for the next tick. Best-effort: a fresh report may still
   # lag the action by a beat; the tick poll is the backstop.
   defp refresh_report(socket) do
-    if socket.assigns.active and connected?(socket) do
+    if connected?(socket) do
       if socket.assigns.tick_timer, do: Process.cancel_timer(socket.assigns.tick_timer)
       send(self(), :tick)
       assign(socket, :tick_timer, nil)
@@ -1516,17 +1528,123 @@ defmodule HighWireWeb.NetworkLive do
   defp peer_notice({:error, reason}),
     do: "Adding the peer failed: #{inspect(reason)}"
 
-  defp status_dot(:ok), do: "bg-dot-ok"
-  defp status_dot(:connecting), do: "bg-dot-info animate-pulse"
-  defp status_dot(:loading), do: "bg-dot-info animate-pulse"
-  defp status_dot(:down), do: "bg-dot-bad"
-  defp status_dot(_), do: "bg-dot"
+  # The header and the engine block show the two-status model. The engine
+  # state is @net_status from the sidecar (starting, ready, down, disabled,
+  # or an import state). The feed state is @status from the timeline (ok,
+  # loading, connecting, disabled) and is added when the engine is ready.
+  # The engine runs on this computer, so its state says nothing about
+  # internet access. The import wording matches the import page.
+  defp status_view(:ready, feed) do
+    feed = feed_view(feed)
 
-  defp status_text(:ok), do: "service online"
-  defp status_text(:connecting), do: "connecting…"
-  defp status_text(:loading), do: "loading feeds…"
-  defp status_text(:down), do: "service down"
-  defp status_text(_), do: "service disabled"
+    %{
+      dot: feed.dot,
+      short: "engine ready" <> feed.short,
+      note: "HighWire's engine, on this computer." <> feed.note,
+      title: "Engine ready",
+      detail:
+        "The engine is running on this computer and answers the app. This does not mean the internet is reachable." <>
+          feed.detail,
+      link: false
+    }
+  end
+
+  defp status_view(engine, _feed) do
+    {dot, short, title, note, detail} =
+      case engine do
+        :starting ->
+          {"bg-dot-info animate-pulse", "engine starting…", "Engine starting",
+           "The engine is starting.",
+           "The engine is starting up on this computer. It does not answer the app yet."}
+
+        :down ->
+          {"bg-dot-bad", "engine not running", "Engine not running", "The engine is not running.",
+           "The engine is not running, so the app cannot read from it or publish."}
+
+        :disabled ->
+          {"bg-dot", "engine disabled", "Engine turned off", "The engine is turned off.",
+           "This configuration runs no engine, so reading and publishing are turned off."}
+
+        :import_pending ->
+          {"bg-dot-info animate-pulse", "engine waiting for the import choice",
+           "Engine waiting for the import choice",
+           "The engine waits for a choice about the old store.",
+           "HighWire found an old client's data. Choose Import it or Start fresh on the import page. The engine starts after that choice."}
+
+        :importing ->
+          {"bg-dot-info animate-pulse", "engine importing the old store…",
+           "Engine converting the old data", "The old store is being imported.",
+           "HighWire is converting the old client's data into its own format. The engine starts when the conversion finishes."}
+
+        :import_failed ->
+          {"bg-dot-bad", "engine import failed", "Engine import stopped",
+           "The import of the old store failed.",
+           "The conversion of the old client's data stopped. Try again or start fresh on the import page."}
+
+        _other ->
+          {"bg-dot", "engine unavailable", "Engine state unknown", nil,
+           "The app does not know this engine state."}
+      end
+
+    %{
+      dot: dot,
+      short: short,
+      note:
+        if(note,
+          do: "HighWire's engine, on this computer. " <> note,
+          else: "HighWire's engine, on this computer."
+        ),
+      title: title,
+      detail: detail,
+      link: engine in [:import_pending, :import_failed]
+    }
+  end
+
+  defp feed_view(:ok) do
+    %{
+      dot: "bg-dot-ok",
+      short: "",
+      note:
+        " The engine answers and the feeds are loaded. This does not mean the internet is reachable.",
+      detail: " The feeds are loaded."
+    }
+  end
+
+  defp feed_view(:loading) do
+    %{
+      dot: "bg-dot-info animate-pulse",
+      short: " · loading feeds…",
+      note: " The engine answers; the feeds are still loading.",
+      detail: " The feeds are still loading."
+    }
+  end
+
+  defp feed_view(:connecting) do
+    %{
+      dot: "bg-dot-info animate-pulse",
+      short: " · connecting feeds…",
+      note: " The engine answers; the app is connecting to the feeds.",
+      detail: " The app is connecting to the feeds."
+    }
+  end
+
+  defp feed_view(:disabled) do
+    %{
+      dot: "bg-dot-ok",
+      short: " · feeds off",
+      note: " The engine answers.",
+      detail: " The feeds are off."
+    }
+  end
+
+  defp feed_view(_feed) do
+    %{
+      dot: "bg-dot-ok",
+      short: "",
+      note: " The engine answers.",
+      detail: " The feeds are off."
+    }
+  end
 
   # The rows the address book shows: each entry paired with the feed id
   # behind it — the engine's own `key` when it carries one, else the

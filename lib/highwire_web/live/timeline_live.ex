@@ -603,16 +603,6 @@ defmodule HighWireWeb.TimelineLive do
     end
   end
 
-  def handle_event("tab-active", _params, socket) do
-    Timeline.set_activity(self(), true)
-    {:noreply, socket}
-  end
-
-  def handle_event("tab-inactive", _params, socket) do
-    Timeline.set_activity(self(), false)
-    {:noreply, socket}
-  end
-
   defp view_from_param(v) do
     Enum.find_value(@views, :public, fn {key, _label} ->
       if Atom.to_string(key) == v, do: key
@@ -1625,7 +1615,7 @@ defmodule HighWireWeb.TimelineLive do
       )
 
     ~H"""
-    <Shell.app id="timeline-root" phx-hook="TabActivity" gossip={@gossip}>
+    <Shell.app id="timeline-root" gossip={@gossip}>
       <:rail>
         <h1 class="sr-only">Timeline</h1>
 

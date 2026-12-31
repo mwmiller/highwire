@@ -14,15 +14,6 @@ defmodule HighWireWeb.TimelineLiveTest do
     assert html =~ ~s(id="feed-scroller" phx-hook="FeedScroll")
   end
 
-  test "tab activity events toggle timeline polling", %{conn: conn} do
-    {:ok, view, html} = live(conn, "/")
-
-    assert html =~ "Timeline"
-
-    assert render_hook(view, "tab-inactive", %{}) =~ "Timeline"
-    assert render_hook(view, "tab-active", %{}) =~ "Timeline"
-  end
-
   test "about page still renders, with the shared left rail", %{conn: conn} do
     {:ok, _view, html} = live(conn, "/about")
     assert html =~ "HighWire"

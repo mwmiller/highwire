@@ -396,19 +396,6 @@ defmodule HighWireWeb.ProfileLive do
     {:noreply, push_navigate(socket, to: "/post/" <> Base.url_encode64(key, padding: false))}
   end
 
-  # The pair the timeline and network pages carry, driven by the same
-  # TabActivity hook on the root below: a reader who is not looking at
-  # this page should not keep the window's timers running either.
-  def handle_event("tab-active", _params, socket) do
-    Timeline.set_activity(self(), true)
-    {:noreply, socket}
-  end
-
-  def handle_event("tab-inactive", _params, socket) do
-    Timeline.set_activity(self(), false)
-    {:noreply, socket}
-  end
-
   # The publish has landed, and the rail reads as the press. The payload
   # that carries the same relationship is built by that publish, so the
   # two agree while the engine's own delta is still on its way — where a
@@ -761,7 +748,7 @@ defmodule HighWireWeb.ProfileLive do
       )
 
     ~H"""
-    <Shell.app id="profile-root" phx-hook="TabActivity" gossip={@gossip}>
+    <Shell.app id="profile-root" gossip={@gossip}>
       <:rail>
         <Nav.rail_label>Profile</Nav.rail_label>
 

@@ -3177,7 +3177,9 @@ defmodule HighWire.Timeline do
     # Map.put, not an update: a session that opened on the cached first
     # screen holds a payload with no revision in it yet.
     payload = Map.put(state.messages, :blob_rev, rev)
-    broadcast_updated(payload)
+    # While connecting the page is not live yet: a broadcast would make it
+    # read as ready. The first payload carries the new revision instead.
+    if state.status == :ok, do: broadcast_updated(payload)
     {:noreply, %{state | messages: payload, blob_rev: rev, blob_timer: nil}}
   end
 
@@ -3451,7 +3453,8 @@ defmodule HighWire.Timeline do
         |> Profile.with_names()
 
       payload = %{state.messages | profiles: profiles}
-      broadcast_updated(payload)
+      # Same rule as :rebroadcast: no broadcast until the timeline is live.
+      if state.status == :ok, do: broadcast_updated(payload)
       {:noreply, %{state | messages: payload}}
     end
   end

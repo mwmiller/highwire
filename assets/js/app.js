@@ -519,30 +519,6 @@ document.addEventListener("click", (e) => {
   openZoom(img)
 }, true)
 
-let TabActivity = {
-  mounted() {
-    this.active = null
-    this.push = (active) => {
-      if (this.active === active) return
-      this.active = active
-      try {
-        let pushed = this.pushEvent(active ? "tab-active" : "tab-inactive", {}, () => {})
-        if (pushed && typeof pushed.catch === "function") pushed.catch(() => {})
-      } catch (_) {}
-    }
-    this.check = () => this.push(document.visibilityState === "visible" && document.hasFocus())
-    document.addEventListener("visibilitychange", this.check)
-    window.addEventListener("focus", this.check)
-    window.addEventListener("blur", this.check)
-    this.check()
-  },
-  destroyed() {
-    document.removeEventListener("visibilitychange", this.check)
-    window.removeEventListener("focus", this.check)
-    window.removeEventListener("blur", this.check)
-  }
-}
-
 // A message opened from the feed lands on that message, not the head of
 // its thread. The message carries a hook (see PostLive) whose mounted is
 // the arrival: the first pass is an instant jump, and the later ones only
@@ -1634,7 +1610,6 @@ let liveSocket = new LiveSocket("/live", Socket, {
     Prefs,
     OpenPost,
     FeedSearch,
-    TabActivity,
     Mentions,
     Attach,
     AvatarAttach,
