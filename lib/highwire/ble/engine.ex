@@ -33,19 +33,6 @@ defmodule HighWire.Ble.Engine do
     )
   end
 
-  @doc "Whether erlbutt already holds a live connection for this raw key."
-  @spec connected?(binary(), atom() | nil) :: boolean()
-  def connected?(raw_key, node) when is_binary(raw_key) and is_atom(node) and not is_nil(node) do
-    case erpc_call(node, :peer_registry, :find, [raw_key], @check_timeout) do
-      {:ok, _pid} -> true
-      _other -> false
-    end
-  rescue
-    _error -> false
-  end
-
-  def connected?(_raw_key, _node), do: false
-
   @doc """
   Dial the remote peer for `raw_key` through the loopback port.
 
@@ -63,14 +50,6 @@ defmodule HighWire.Ble.Engine do
 
     if is_nil(node) do
       {:error, :no_engine}
-    else
-      dial_node(node, port, raw_key, timeout)
-    end
-  end
-
-  defp dial_node(node, port, raw_key, timeout) do
-    if connected?(raw_key, node) do
-      {:error, :already_connected}
     else
       start_peer(node, port, raw_key, timeout)
     end
@@ -96,8 +75,11 @@ defmodule HighWire.Ble.Engine do
   defp erpc_call(node, mod, fun, args, timeout) do
     :erpc.call(node, mod, fun, args, timeout)
   catch
-    :error, {:erpc, _reason} -> {:error, :no_engine}
-    :error, :timeout -> {:error, :no_engine}
+    :error, {:erpc, :timeout} -> {:error, :timeout}
+    :error, {:erpc, :noconnection} -> {:error, :no_engine}
+    :error, {:erpc, :nodedown} -> {:error, :no_engine}
+    :error, {:erpc, _reason} -> {:error, :engine_error}
+    :error, :timeout -> {:error, :timeout}
     :error, _reason -> {:error, :engine_error}
   end
 end
