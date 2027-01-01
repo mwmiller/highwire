@@ -80,6 +80,61 @@ defmodule HighWire.Ble.SidecarSyncTest do
     on_exit(fn -> stop_server(sidecar_b) end)
   end
 
+  test "an engine node or port change stops the old links" do
+    listener_a = listen!()
+    listener_b = listen!()
+    port_a = port_of(listener_a)
+    port_b = port_of(listener_b)
+
+    sidecar = start_sidecar!(:"engine_a@127.0.0.1", port_a)
+    ble = start_ble!()
+    wait_until(500, fn -> :sys.get_state(ble).outbound end)
+
+    adapter_pid = :sys.get_state(ble).adapter_pid
+    send(ble, {:ble_up, adapter_pid, :link_a, %{key: <<2>>, role: :peripheral}})
+    wait_until(500, fn -> map_size(:sys.get_state(ble).links) == 1 end)
+    link_a = :sys.get_state(ble).links |> Map.values() |> hd()
+    link_a_pid = link_a.pid
+    ref_a = Process.monitor(link_a.pid)
+
+    :ok = FakeSidecar.update(sidecar, port: port_b)
+
+    wait_until(500, fn ->
+      state = :sys.get_state(ble)
+      state.engine_port == port_b and state.links == %{}
+    end)
+
+    assert_receive {:DOWN, ^ref_a, :process, ^link_a_pid, _reason}, 500
+
+    send(ble, {:ble_up, adapter_pid, :link_b, %{key: <<3>>, role: :peripheral}})
+    wait_until(500, fn -> map_size(:sys.get_state(ble).links) == 1 end)
+    link_b = :sys.get_state(ble).links |> Map.values() |> hd()
+    link_b_pid = link_b.pid
+    ref_b = Process.monitor(link_b.pid)
+
+    :ok = FakeSidecar.update(sidecar, node: :"engine_b@127.0.0.1")
+
+    wait_until(500, fn ->
+      state = :sys.get_state(ble)
+      state.engine_node == :"engine_b@127.0.0.1" and state.links == %{}
+    end)
+
+    assert_receive {:DOWN, ^ref_b, :process, ^link_b_pid, _reason}, 500
+  end
+
+  defp listen! do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: true])
+
+    on_exit(fn -> :gen_tcp.close(listener) end)
+    listener
+  end
+
+  defp port_of(listener) do
+    {:ok, port} = :inet.port(listener)
+    port
+  end
+
   defp start_sidecar!(node, port) do
     {:ok, pid} = FakeSidecar.start_link(node: node, port: port)
     on_exit(fn -> stop_server(pid) end)

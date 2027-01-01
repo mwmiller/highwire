@@ -71,6 +71,13 @@ config :memoize, Memoize.CacheStrategy.Eviction,
   min_threshold: 6_000_000,
   max_threshold: 8_000_000
 
+# The BLE transport. It is off by default and needs an adapter module
+# and an enabled sidecar. `adapter` names the module that implements
+# HighWire.Ble.Adapter; `adapter_opts` passes extra options to it.
+config :highwire, :ble,
+  enabled: false,
+  adapter: nil
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

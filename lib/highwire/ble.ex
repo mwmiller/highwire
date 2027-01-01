@@ -59,7 +59,7 @@ defmodule HighWire.Ble do
   use GenServer
 
   alias HighWire.Ble.{Engine, KnownKeys, Link, Policy}
-  alias HighWire.SSB.Sidecar
+  alias HighWire.SSB.{Identities, Keys, Sidecar}
   alias HighWire.Timeline
 
   @default_dial_timeout 60_000
@@ -71,12 +71,95 @@ defmodule HighWire.Ble do
   @spec enabled?() :: boolean()
   def enabled?, do: Keyword.get(config(), :enabled, false)
 
+  @doc "The configured adapter module, or nil."
+  @spec adapter() :: module() | nil
+  def adapter, do: Keyword.get(config(), :adapter)
+
+  @doc "Whether the BLE transport can run: enabled, with an adapter and a sidecar."
+  @spec configured?() :: boolean()
+  def configured?, do: enabled?() and not is_nil(adapter()) and Sidecar.enabled?()
+
   defp config, do: Application.get_env(:highwire, :ble, [])
+
+  @doc "The raw public key of the active identity, or nil."
+  @spec public_key() :: binary() | nil
+  def public_key do
+    case Identities.active_id() do
+      id when is_binary(id) -> Keys.id_to_public(id)
+      _ -> nil
+    end
+  rescue
+    _error -> nil
+  end
+
+  @doc "Start the child with the application config and the active identity."
+  @spec start_link() :: GenServer.on_start()
+  def start_link do
+    with key when not is_nil(key) <- public_key(),
+         module when not is_nil(module) <- adapter() do
+      start_link(app_opts(key, module))
+    else
+      _ -> :ignore
+    end
+  end
 
   def start_link(opts) do
     case Keyword.get(opts, :name) do
       nil -> GenServer.start_link(__MODULE__, opts)
       name -> GenServer.start_link(__MODULE__, opts, name: name)
+    end
+  end
+
+  defp app_opts(public_key, adapter) do
+    cfg = config()
+
+    [
+      adapter: adapter,
+      adapter_opts: Keyword.get(cfg, :adapter_opts, []),
+      public_key: public_key,
+      name: __MODULE__
+    ] ++
+      Keyword.take(cfg, [
+        :known_keys,
+        :engine_sync_ms,
+        :dial_timeout,
+        :connect_timeout,
+        :pending_timeout,
+        :max_dials,
+        :retry_base_ms,
+        :retry_max_ms
+      ])
+  end
+
+  @doc "Start the BLE child under the application supervisor when configured."
+  @spec start_child() :: :ok | {:error, term()}
+  def start_child do
+    if configured?() and not is_nil(public_key()), do: ensure_child(), else: :ok
+  end
+
+  @doc "Stop the BLE child under the application supervisor."
+  @spec stop_child() :: :ok | {:error, term()}
+  def stop_child do
+    case Supervisor.terminate_child(HighWire.Supervisor, __MODULE__) do
+      {:error, :not_found} -> :ok
+      other -> other
+    end
+  end
+
+  @doc "Run by the sidecar when an engine is ready: start BLE and refresh its engine address."
+  @spec sidecar_ready() :: :ok
+  def sidecar_ready do
+    _ = start_child()
+    refresh_engine()
+    :ok
+  end
+
+  @doc "Re-read the sidecar engine node and port now."
+  @spec refresh_engine() :: :ok
+  def refresh_engine do
+    case Process.whereis(__MODULE__) do
+      nil -> :ok
+      _pid -> GenServer.cast(__MODULE__, :sync_engine_now)
     end
   end
 
@@ -149,6 +232,10 @@ defmodule HighWire.Ble do
   end
 
   def handle_cast(:refresh_known, state), do: {:noreply, state}
+
+  def handle_cast(:sync_engine_now, state) do
+    {:noreply, sync_engine(state)}
+  end
 
   @impl true
   def handle_call(:status, _from, state) do
@@ -359,9 +446,43 @@ defmodule HighWire.Ble do
     state = %{state | engine_node: node, engine_port: port, outbound: outbound}
 
     cond do
-      changed? -> state |> abort_pending_dials() |> maybe_dial()
-      outbound_changed? and outbound -> maybe_dial(state)
-      true -> state
+      changed? ->
+        state
+        |> abort_pending_dials()
+        |> stop_links()
+        |> maybe_dial()
+
+      outbound_changed? and outbound ->
+        maybe_dial(state)
+
+      true ->
+        state
+    end
+  end
+
+  defp stop_links(state) do
+    Enum.each(state.links, fn {_ble_link, link} -> stop_link(link.pid) end)
+    %{state | links: %{}, early: %{}}
+  end
+
+  defp ensure_child do
+    case Supervisor.restart_child(HighWire.Supervisor, __MODULE__) do
+      {:ok, _pid} ->
+        :ok
+
+      {:error, :running} ->
+        :ok
+
+      {:error, :not_found} ->
+        case Supervisor.start_child(HighWire.Supervisor, HighWire.Application.ble_child_spec()) do
+          {:ok, _pid} -> :ok
+          {:error, {:already_started, _pid}} -> :ok
+          {:error, :already_present} -> :ok
+          other -> other
+        end
+
+      other ->
+        other
     end
   end
 

@@ -377,6 +377,8 @@ defmodule HighWire.SSB.Sidecar do
   end
 
   defp stop_child do
+    _ = HighWire.Ble.stop_child()
+
     case Supervisor.terminate_child(HighWire.Supervisor, __MODULE__) do
       :ok -> :ok
       {:error, :not_found} -> :ok
@@ -386,11 +388,22 @@ defmodule HighWire.SSB.Sidecar do
 
   defp start_child do
     case Supervisor.start_child(HighWire.Supervisor, child_spec([])) do
-      {:ok, _pid} = ok -> ok
-      {:error, {:already_started, pid}} -> {:ok, pid}
-      other -> other
+      {:ok, _pid} = ok ->
+        _ = HighWire.Ble.start_child()
+        ok
+
+      {:error, {:already_started, pid}} ->
+        _ = HighWire.Ble.start_child()
+        {:ok, pid}
+
+      other ->
+        other
     end
   end
+
+  # The sidecar process must not start the BLE child itself: BLE reads
+  # the engine node and port from this process during init.
+  defp ble_ready, do: spawn(&HighWire.Ble.sidecar_ready/0)
 
   # Free the muxrpc port for the replacement engine. The pidfile engine
   # is ours and always goes; a listener found on the port is only killed
@@ -685,6 +698,7 @@ defmodule HighWire.SSB.Sidecar do
         attempts: 0
     }
 
+    ble_ready()
     {:noreply, schedule_health_check(state)}
   end
 
@@ -729,6 +743,7 @@ defmodule HighWire.SSB.Sidecar do
             park_dialer()
             if st.engine_node, do: connect_engine(st.engine_node)
             schedule_hopeless_sweep(st)
+            ble_ready()
             %{st | status: :ready, attempts: 0}
 
           # Logged by the spawn's -eval: net_kernel refused to start in
@@ -756,6 +771,7 @@ defmodule HighWire.SSB.Sidecar do
 
   def handle_info({port, {:exit_status, code}}, %{os_port: port} = state) when is_port(port) do
     Logger.warning("erlbutt sidecar exited (status #{code})")
+    HighWire.Ble.refresh_engine()
 
     {:noreply, retry(%{state | os_port: nil, os_pid: nil, engine_node: nil})}
   end
