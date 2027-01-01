@@ -29,7 +29,13 @@ defmodule HighWire.Ble do
     * `adapter_opts:` - options for the adapter, without `owner` and
       `public_key`, which are added here
     * `public_key:` - our raw 32-byte public key
-    * `known_keys:` - raw public keys we may dial
+    * `known_keys:` - raw public keys we may dial, or `:contacts`
+      (the default) to use the active account's follow list, minus
+      feeds it blocks and itself; the set refreshes when the Timeline
+      publishes a new snapshot and when `refresh_known/1` is called
+    * `contacts_source:` - function returning the contacts map for
+      `:contacts` mode (default `&HighWire.Timeline.viewer/0`), for
+      tests
     * `engine_node:` / `engine_port:` - fixed values; when omitted,
       HighWire reads them from `Sidecar` and follows changes
     * `engine_sync_ms:` - how often to re-read the sidecar engine node
@@ -52,8 +58,9 @@ defmodule HighWire.Ble do
 
   use GenServer
 
-  alias HighWire.Ble.{Engine, Link, Policy}
+  alias HighWire.Ble.{Engine, KnownKeys, Link, Policy}
   alias HighWire.SSB.Sidecar
+  alias HighWire.Timeline
 
   @default_dial_timeout 60_000
   @default_connect_timeout 30_000
@@ -76,6 +83,10 @@ defmodule HighWire.Ble do
   @doc "A short view of the links, pending dials and outbound state."
   def status(pid), do: GenServer.call(pid, :status)
 
+  @doc "Re-read the known key set from contacts now."
+  @spec refresh_known(GenServer.server()) :: :ok
+  def refresh_known(pid), do: GenServer.cast(pid, :refresh_known)
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
@@ -92,12 +103,15 @@ defmodule HighWire.Ble do
     engine_node = resolve_node_opt(engine_node_opt)
     engine_port = resolve_port_opt(engine_port_opt)
     dial_timeout = Keyword.get(opts, :dial_timeout, @default_dial_timeout)
+    {known_mode, known, contacts_source} = known_source(opts)
 
     state = %{
       adapter: adapter,
       adapter_pid: adapter_pid,
       public_key: public_key,
-      known: MapSet.new(Keyword.get(opts, :known_keys, [])),
+      known: known,
+      known_mode: known_mode,
+      contacts_source: contacts_source,
       engine_node_opt: engine_node_opt,
       engine_port_opt: engine_port_opt,
       engine_node: engine_node,
@@ -121,9 +135,20 @@ defmodule HighWire.Ble do
 
     if following?(state), do: Process.send_after(self(), :sync_engine, state.engine_sync_ms)
 
+    if known_mode == :contacts and Process.whereis(HighWire.PubSub) do
+      _ = Phoenix.PubSub.subscribe(HighWire.PubSub, Timeline.topic())
+    end
+
     send(self(), :start_ble)
     {:ok, state}
   end
+
+  @impl true
+  def handle_cast(:refresh_known, %{known_mode: :contacts} = state) do
+    {:noreply, update_known(state, KnownKeys.keys(state.contacts_source.()))}
+  end
+
+  def handle_cast(:refresh_known, state), do: {:noreply, state}
 
   @impl true
   def handle_call(:status, _from, state) do
@@ -247,6 +272,10 @@ defmodule HighWire.Ble do
     {:noreply, state}
   end
 
+  def handle_info({Timeline, :updated, payload}, %{known_mode: :contacts} = state) do
+    {:noreply, update_known(state, KnownKeys.keys(payload))}
+  end
+
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
     {:noreply, link_down(state, ref, pid)}
   end
@@ -283,6 +312,28 @@ defmodule HighWire.Ble do
     end
 
     :ok
+  end
+
+  # -- known keys ---------------------------------------------------------
+
+  defp known_source(opts) do
+    case Keyword.get(opts, :known_keys, :contacts) do
+      :contacts ->
+        source = Keyword.get(opts, :contacts_source, &Timeline.viewer/0)
+        {:contacts, KnownKeys.keys(source.()), source}
+
+      keys when is_list(keys) ->
+        {:fixed, MapSet.new(keys), nil}
+    end
+  end
+
+  defp update_known(state, known) do
+    if known == state.known do
+      state
+    else
+      state = %{state | known: known}
+      maybe_dial(state)
+    end
   end
 
   # -- engine -------------------------------------------------------------
