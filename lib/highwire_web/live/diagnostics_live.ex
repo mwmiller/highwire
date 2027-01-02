@@ -24,7 +24,7 @@ defmodule HighWireWeb.DiagnosticsLive do
 
   use HighWireWeb, :live_view
 
-  alias HighWire.{BlobIndex, BlobPrune, Storage, Timeline}
+  alias HighWire.{Ble, BlobIndex, BlobPrune, Storage, Timeline}
   alias HighWire.SSB.Sidecar
   alias HighWireWeb.Components.{Nav, Shell}
 
@@ -63,6 +63,7 @@ defmodule HighWireWeb.DiagnosticsLive do
      |> assign_new(:gossip, fn -> %{connected: 0, pulse: 0} end)
      |> assign(:page_title, "Diagnostics")
      |> assign(:report, Timeline.diagnose())
+     |> assign(:ble, ble_status())
      |> assign_async(:storage, fn -> {:ok, %{storage: Storage.summary()}} end)
      |> assign(:reprobe_s, div(@reprobe_ms, 1000))
      |> assign(:version, HighWire.version())
@@ -83,6 +84,7 @@ defmodule HighWireWeb.DiagnosticsLive do
     {:noreply,
      socket
      |> assign(:report, Timeline.diagnose())
+     |> assign(:ble, ble_status())
      |> assign(:prune_engine, prune_engine())
      |> remeasure_storage()}
   end
@@ -227,6 +229,25 @@ defmodule HighWireWeb.DiagnosticsLive do
     end
   end
 
+  # The BLE transport runs only when an adapter is configured and an engine
+  # is present; the page reports its state without starting anything.
+  defp ble_status do
+    case Process.whereis(Ble) do
+      pid when is_pid(pid) -> ble_call(pid)
+      nil -> if Ble.enabled?(), do: :not_running, else: :off
+    end
+  end
+
+  defp ble_call(pid) do
+    Ble.status(pid)
+  catch
+    :exit, _reason -> :not_running
+  end
+
+  defp key_short(key) do
+    key |> Base.encode64() |> binary_part(0, 8) |> Kernel.<>("…")
+  end
+
   # What the prune does about the engine: `:idle` when no engine runs or
   # the engine is off, `:cycle` when a running engine HighWire owns is
   # stopped and started again around the delete, and `:blocked` when the
@@ -278,6 +299,7 @@ defmodule HighWireWeb.DiagnosticsLive do
         <Nav.rail_label>On this page</Nav.rail_label>
         <Nav.rail_link href="#engine">Engine views</Nav.rail_link>
         <Nav.rail_link href="#window">Local window</Nav.rail_link>
+        <Nav.rail_link href="#ble">BLE transport</Nav.rail_link>
         <Nav.rail_link href="#storage">Storage</Nav.rail_link>
       </:rail>
 
@@ -323,6 +345,58 @@ defmodule HighWireWeb.DiagnosticsLive do
           <p :if={is_nil(@report.window)} class="mt-3 text-sm text-dim">
             Timeline is not running.
           </p>
+
+          <h2
+            id="ble"
+            class="mt-8 border-b border-edge pb-2 text-sm font-semibold uppercase tracking-wide text-sub"
+          >
+            BLE transport
+          </h2>
+
+          <p id="ble-state" class="mt-3 text-sm text-dim">
+            <span :if={@ble == :off} id="ble-off">Off</span>
+            <span :if={@ble == :not_running} id="ble-not-running">
+              Enabled, but not running.
+            </span>
+            <span :if={is_map(@ble)} id="ble-running">Running</span>
+          </p>
+
+          <div :if={is_map(@ble)} id="ble-status" class="mt-4 space-y-3 text-sm">
+            <p class="text-dim">
+              Outbound dials:
+              <span id="ble-outbound" class="text-paper">
+                {if @ble.outbound, do: "on", else: "off"}
+              </span>
+            </p>
+
+            <div>
+              <p class="text-dim">Links: {length(@ble.links)}</p>
+              <ul :if={@ble.links != []} class="mt-1 space-y-1">
+                <li :for={link <- @ble.links} class="flex items-baseline gap-2 text-paper">
+                  <span class="font-mono text-xs text-sub">{key_short(link.key)}</span>
+                  <span class="text-xs text-dim">{link.role}</span>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <p class="text-dim">Pending dials: {length(@ble.pending)}</p>
+              <p :if={@ble.pending != []} class="mt-1 flex flex-wrap gap-2">
+                <span :for={key <- @ble.pending} class="font-mono text-xs text-paper">
+                  {key_short(key)}
+                </span>
+              </p>
+            </div>
+
+            <div>
+              <p class="text-dim">Nearby keys: {length(@ble.nearby)}</p>
+              <p :if={@ble.nearby != []} class="mt-1 flex flex-wrap gap-2">
+                <span :for={key <- @ble.nearby} class="font-mono text-xs text-paper">
+                  {key_short(key)}
+                </span>
+              </p>
+            </div>
+          </div>
 
           <h2
             id="storage"

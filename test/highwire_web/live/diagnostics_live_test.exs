@@ -58,6 +58,41 @@ defmodule HighWireWeb.DiagnosticsLiveTest do
       # No sidecar process in tests; the page must surface that, not hide it.
       assert html =~ "down"
     end
+
+    test "reports the BLE transport as off when it is not enabled", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/diagnostics")
+
+      assert html =~ ~s(id="ble-off")
+      refute html =~ ~s(id="ble-status")
+    end
+
+    test "shows links, pending dials, outbound state and nearby keys", %{conn: conn} do
+      key = :binary.copy(<<1>>, 32)
+      short = key |> Base.encode64() |> binary_part(0, 8) |> Kernel.<>("…")
+
+      status = %{
+        links: [%{key: key, role: :central}],
+        pending: [key],
+        outbound: true,
+        nearby: [key]
+      }
+
+      start_supervised!(%{
+        id: :ble_stub,
+        start: {__MODULE__.BleStub, :start_link, [status]}
+      })
+
+      {:ok, _view, html} = live(conn, "/diagnostics")
+
+      assert html =~ ~s(id="ble-running")
+      assert html =~ "Links: 1"
+      assert html =~ "central"
+      assert html =~ "Pending dials: 1"
+      assert html =~ "Nearby keys: 1"
+      assert html =~ short
+      assert html =~ ~s(id="ble-outbound")
+      assert html =~ "on"
+    end
   end
 
   describe "the prune preview" do
@@ -353,6 +388,19 @@ defmodule HighWireWeb.DiagnosticsLiveTest do
 
     ExUnit.Callbacks.on_exit(fn -> File.rm(path) end)
     path
+  end
+
+  defmodule BleStub do
+    use GenServer
+
+    def start_link(status),
+      do: GenServer.start_link(__MODULE__, status, name: HighWire.Ble)
+
+    @impl true
+    def init(status), do: {:ok, status}
+
+    @impl true
+    def handle_call(:status, _from, status), do: {:reply, status, status}
   end
 
   defmodule SidecarStub do
