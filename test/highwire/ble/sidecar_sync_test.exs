@@ -2,6 +2,7 @@ defmodule HighWire.Ble.SidecarSyncTest do
   use ExUnit.Case, async: false
 
   alias HighWire.Ble
+  alias HighWire.Ble.TestAdapter
   import HighWire.Ble.TestHelpers, only: [stop_server: 1, wait_until: 2]
 
   defmodule FakeSidecar do
@@ -22,28 +23,6 @@ defmodule HighWire.Ble.SidecarSyncTest do
 
     def handle_call({:update, opts}, _from, state),
       do: {:reply, :ok, Map.merge(state, Map.new(opts))}
-  end
-
-  defmodule QuietAdapter do
-    @behaviour HighWire.Ble.Adapter
-
-    use GenServer
-
-    @impl true
-    def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
-    @impl true
-    def scan(_pid), do: :ok
-    @impl true
-    def advertise(_pid, _advert), do: :ok
-    @impl true
-    def connect(_pid, _key, _timeout, _attempt), do: {:error, :not_found}
-    @impl true
-    def disconnect(_pid, _link), do: :ok
-    @impl true
-    def send_data(_pid, _link, _data), do: :ok
-
-    @impl true
-    def init(_opts), do: {:ok, %{}}
   end
 
   test "follows the sidecar engine node and port across restarts" do
@@ -144,7 +123,7 @@ defmodule HighWire.Ble.SidecarSyncTest do
   defp start_ble! do
     {:ok, ble} =
       Ble.start_link(
-        adapter: QuietAdapter,
+        adapter: TestAdapter,
         public_key: <<0>>,
         known_keys: [],
         engine_sync_ms: 20

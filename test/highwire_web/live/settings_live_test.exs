@@ -3,28 +3,6 @@ defmodule HighWireWeb.SettingsLiveTest do
 
   import Phoenix.LiveViewTest
 
-  defmodule BleAdapterStub do
-    @behaviour HighWire.Ble.Adapter
-
-    use GenServer
-
-    @impl true
-    def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
-    @impl true
-    def scan(_pid), do: :ok
-    @impl true
-    def advertise(_pid, _advert), do: :ok
-    @impl true
-    def connect(_pid, _key, _timeout, _attempt), do: {:error, :not_found}
-    @impl true
-    def disconnect(_pid, _link), do: :ok
-    @impl true
-    def send_data(_pid, _link, _data), do: :ok
-
-    @impl true
-    def init(_opts), do: {:ok, %{}}
-  end
-
   describe "settings page" do
     test "renders appearance and version", %{conn: conn} do
       {:ok, _view, html} = live(conn, "/settings")
@@ -89,7 +67,7 @@ defmodule HighWireWeb.SettingsLiveTest do
         :ble,
         Keyword.merge(previous_ble || [],
           enabled: false,
-          adapter: BleAdapterStub,
+          adapter: HighWire.Ble.TestAdapter,
           adapter_opts: []
         )
       )

@@ -19,7 +19,7 @@ defmodule HighWire.Ble.Link do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
   def ble_data(pid, data), do: GenServer.cast(pid, {:ble_data, data})
-  def ble_down(pid, reason), do: GenServer.cast(pid, {:ble_down, reason})
+  def ble_down(pid), do: GenServer.cast(pid, :ble_down)
 
   @impl true
   def init(opts) do
@@ -72,7 +72,7 @@ defmodule HighWire.Ble.Link do
     end
   end
 
-  def handle_cast({:ble_down, _reason}, state), do: {:stop, :normal, state}
+  def handle_cast(:ble_down, state), do: {:stop, :normal, state}
 
   @impl true
   def terminate(_reason, state) do

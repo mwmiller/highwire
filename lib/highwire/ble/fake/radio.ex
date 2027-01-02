@@ -114,10 +114,8 @@ defmodule HighWire.Ble.Fake.Radio do
 
   defp target(state, id, key) do
     Enum.find_value(state.endpoints, fn
-      {_endpoint_id, %{id: ^id}} ->
-        nil
-
-      {_endpoint_id, %{public_key: ^key, advert: advert} = endpoint} when not is_nil(advert) ->
+      {endpoint_id, %{public_key: ^key, advert: advert} = endpoint}
+      when endpoint_id != id and not is_nil(advert) ->
         endpoint
 
       _ ->

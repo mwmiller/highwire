@@ -487,7 +487,7 @@ defmodule HighWire.Ble do
 
   defp stop_links(state) do
     Enum.each(state.links, fn {_ble_link, link} ->
-      Logger.info("BLE link down key=#{key_prefix(link.key)} reason=:engine_changed")
+      Logger.info("BLE link down key=#{key_short(link.key)} reason=:engine_changed")
       stop_link(link.pid)
     end)
 
@@ -812,7 +812,7 @@ defmodule HighWire.Ble do
             ref = Process.monitor(pid)
             link = %{pid: pid, ref: ref, key: key, role: role}
 
-            Logger.info("BLE link up key=#{key_prefix(key)} role=#{role}")
+            Logger.info("BLE link up key=#{key_short(key)} role=#{role}")
 
             state = %{
               state
@@ -873,7 +873,7 @@ defmodule HighWire.Ble do
     case Map.get(state.links, ble_link) do
       %{pid: pid} = link ->
         state = put_in(state, [:links, ble_link], Map.put(link, :down_reason, reason))
-        Link.ble_down(pid, reason)
+        Link.ble_down(pid)
         state
 
       nil ->
@@ -888,7 +888,7 @@ defmodule HighWire.Ble do
     case Enum.find(state.links, fn {_ble_link, link} -> link.pid == pid and link.ref == ref end) do
       {ble_link, link} ->
         reason = Map.get(link, :down_reason, monitor_reason)
-        Logger.info("BLE link down key=#{key_prefix(link.key)} reason=#{inspect(reason)}")
+        Logger.info("BLE link down key=#{key_short(link.key)} reason=#{inspect(reason)}")
         state = %{state | links: Map.delete(state.links, ble_link)}
 
         state =
@@ -926,7 +926,7 @@ defmodule HighWire.Ble do
         state
 
       pending ->
-        Logger.warning("BLE dial failed key=#{key_prefix(key)} reason=#{inspect(reason)}")
+        Logger.warning("BLE dial failed key=#{key_short(key)} reason=#{inspect(reason)}")
 
         cancel_timer(pending.timer)
         state = %{state | pending: Map.delete(state.pending, key)}
@@ -971,7 +971,9 @@ defmodule HighWire.Ble do
     end
   end
 
-  defp key_prefix(key) when is_binary(key) do
+  @doc "A short display form of a raw public key."
+  @spec key_short(binary()) :: String.t()
+  def key_short(key) when is_binary(key) do
     key |> Base.encode64() |> String.slice(0, 8) |> Kernel.<>("…")
   end
 

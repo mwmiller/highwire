@@ -2,33 +2,9 @@ defmodule HighWire.Ble.WiringTest do
   use ExUnit.Case, async: false
 
   alias HighWire.Ble
+  alias HighWire.Ble.TestAdapter
   import HighWire.Ble.TestHelpers, only: [wait_until: 2]
   alias HighWire.SSB.{Identities, Keys, Network, Sidecar}
-
-  defmodule WiringAdapter do
-    @behaviour HighWire.Ble.Adapter
-
-    use GenServer
-
-    @impl true
-    def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
-    @impl true
-    def scan(_pid), do: :ok
-    @impl true
-    def advertise(_pid, _advert), do: :ok
-    @impl true
-    def connect(_pid, _key, _timeout, _attempt), do: {:error, :not_found}
-    @impl true
-    def disconnect(_pid, _link), do: :ok
-    @impl true
-    def send_data(_pid, _link, _data), do: :ok
-
-    @impl true
-    def init(opts) do
-      if test = opts[:test], do: send(test, {:ble_adapter_started, self(), opts[:public_key]})
-      {:ok, %{}}
-    end
-  end
 
   setup do
     tmp = Path.join(System.tmp_dir!(), "hw-ble-wiring-#{System.unique_integer([:positive])}")
@@ -195,7 +171,7 @@ defmodule HighWire.Ble.WiringTest do
 
     Application.put_env(:highwire, :ble,
       enabled: true,
-      adapter: WiringAdapter,
+      adapter: TestAdapter,
       adapter_opts: adapter_opts,
       engine_sync_ms: 20
     )

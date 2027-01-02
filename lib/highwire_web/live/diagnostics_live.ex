@@ -244,10 +244,6 @@ defmodule HighWireWeb.DiagnosticsLive do
     :exit, _reason -> :not_running
   end
 
-  defp key_short(key) do
-    key |> Base.encode64() |> binary_part(0, 8) |> Kernel.<>("…")
-  end
-
   # What the prune does about the engine: `:idle` when no engine runs or
   # the engine is off, `:cycle` when a running engine HighWire owns is
   # stopped and started again around the delete, and `:blocked` when the
@@ -373,7 +369,7 @@ defmodule HighWireWeb.DiagnosticsLive do
               <p class="text-dim">Links: {length(@ble.links)}</p>
               <ul :if={@ble.links != []} class="mt-1 space-y-1">
                 <li :for={link <- @ble.links} class="flex items-baseline gap-2 text-paper">
-                  <span class="font-mono text-xs text-sub">{key_short(link.key)}</span>
+                  <span class="font-mono text-xs text-sub">{Ble.key_short(link.key)}</span>
                   <span class="text-xs text-dim">{link.role}</span>
                 </li>
               </ul>
@@ -383,7 +379,7 @@ defmodule HighWireWeb.DiagnosticsLive do
               <p class="text-dim">Pending dials: {length(@ble.pending)}</p>
               <p :if={@ble.pending != []} class="mt-1 flex flex-wrap gap-2">
                 <span :for={key <- @ble.pending} class="font-mono text-xs text-paper">
-                  {key_short(key)}
+                  {Ble.key_short(key)}
                 </span>
               </p>
             </div>
@@ -392,7 +388,7 @@ defmodule HighWireWeb.DiagnosticsLive do
               <p class="text-dim">Nearby keys: {length(@ble.nearby)}</p>
               <p :if={@ble.nearby != []} class="mt-1 flex flex-wrap gap-2">
                 <span :for={key <- @ble.nearby} class="font-mono text-xs text-paper">
-                  {key_short(key)}
+                  {Ble.key_short(key)}
                 </span>
               </p>
             </div>

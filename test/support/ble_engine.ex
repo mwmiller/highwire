@@ -12,8 +12,6 @@ defmodule HighWire.BleEngineFixture do
       Path.expand("../../deps/erlbutt/_build/default/rel/ssb", __DIR__)
   end
 
-  def available?, do: File.dir?(engine_rel())
-
   def start(opts) do
     root = Keyword.fetch!(opts, :root)
     port = Keyword.fetch!(opts, :port)

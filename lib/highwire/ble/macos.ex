@@ -27,8 +27,7 @@ defmodule HighWire.Ble.MacOS do
     "timeout" => :timeout,
     "not_found" => :not_found,
     "connect_failed" => :connect_failed,
-    "disconnected" => :disconnected,
-    "link_start_failed" => :link_start_failed
+    "disconnected" => :disconnected
   }
 
   @impl HighWire.Ble.Adapter
@@ -76,7 +75,6 @@ defmodule HighWire.Ble.MacOS do
   @impl true
   def init(opts) do
     owner = Keyword.fetch!(opts, :owner)
-    public_key = Keyword.fetch!(opts, :public_key)
 
     helper_args = Keyword.get(opts, :helper_args, [])
 
@@ -87,7 +85,6 @@ defmodule HighWire.Ble.MacOS do
        %{
          port: port,
          owner: owner,
-         public_key: public_key,
          attempts: %{},
          next_attempt: 1,
          buffer: ""

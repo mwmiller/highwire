@@ -2,58 +2,9 @@ defmodule HighWire.Ble.KnownKeysTest do
   use ExUnit.Case, async: true
 
   alias HighWire.Ble
-  alias HighWire.Ble.KnownKeys
+  alias HighWire.Ble.{KnownKeys, TestAdapter}
   alias HighWire.Timeline
   import HighWire.Ble.TestHelpers, only: [stop_server: 1, wait_until: 2]
-
-  defmodule StubAdapter do
-    @behaviour HighWire.Ble.Adapter
-
-    use GenServer
-
-    @impl true
-    def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
-    @impl true
-    def scan(pid), do: GenServer.call(pid, :scan)
-    @impl true
-    def advertise(pid, _advert), do: GenServer.call(pid, :advertise)
-    @impl true
-    def connect(pid, key, _timeout, _attempt), do: GenServer.call(pid, {:connect, key})
-    @impl true
-    def disconnect(pid, link), do: GenServer.call(pid, {:disconnect, link})
-    @impl true
-    def send_data(_pid, _link, _data), do: :ok
-
-    @impl true
-    def init(opts) do
-      state = %{
-        owner: Keyword.fetch!(opts, :owner),
-        test: Keyword.fetch!(opts, :test),
-        keys: Keyword.get(opts, :discover_keys, [])
-      }
-
-      send(state.test, {:stub_adapter, self()})
-      {:ok, state}
-    end
-
-    @impl true
-    def handle_call(:scan, _from, state) do
-      Enum.each(state.keys, fn key ->
-        send(state.owner, {:ble_discovered, self(), %{key: key}})
-      end)
-
-      {:reply, :ok, state}
-    end
-
-    def handle_call(:advertise, _from, state), do: {:reply, :ok, state}
-
-    def handle_call({:connect, key}, _from, state) do
-      send(state.test, {:connect_attempt, key})
-      {:reply, :ok, state}
-    end
-
-    def handle_call({:disconnect, _link}, _from, state), do: {:reply, :ok, state}
-  end
 
   test "keys decode follows and skip self, blocked and bad ids" do
     follow = feed(1)
@@ -160,7 +111,7 @@ defmodule HighWire.Ble.KnownKeysTest do
       Ble.start_link(
         Keyword.merge(
           [
-            adapter: StubAdapter,
+            adapter: TestAdapter,
             adapter_opts: [test: self()],
             public_key: <<0>>,
             engine_node: :"ble_known_test@127.0.0.1",
