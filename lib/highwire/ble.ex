@@ -58,6 +58,8 @@ defmodule HighWire.Ble do
 
   use GenServer
 
+  require Logger
+
   alias HighWire.Ble.{Engine, KnownKeys, Link, Policy, Settings}
   alias HighWire.SSB.{Identities, Keys, Sidecar}
   alias HighWire.Timeline
@@ -386,8 +388,8 @@ defmodule HighWire.Ble do
     {:noreply, update_known(state, KnownKeys.keys(payload))}
   end
 
-  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
-    {:noreply, link_down(state, ref, pid)}
+  def handle_info({:DOWN, ref, :process, pid, reason}, state) do
+    {:noreply, link_down(state, ref, pid, reason)}
   end
 
   def handle_info({:EXIT, pid, reason}, %{adapter_pid: pid} = state) do
@@ -484,7 +486,11 @@ defmodule HighWire.Ble do
   end
 
   defp stop_links(state) do
-    Enum.each(state.links, fn {_ble_link, link} -> stop_link(link.pid) end)
+    Enum.each(state.links, fn {_ble_link, link} ->
+      Logger.info("BLE link down key=#{key_prefix(link.key)} reason=:engine_changed")
+      stop_link(link.pid)
+    end)
+
     %{state | links: %{}, early: %{}}
   end
 
@@ -806,6 +812,8 @@ defmodule HighWire.Ble do
             ref = Process.monitor(pid)
             link = %{pid: pid, ref: ref, key: key, role: role}
 
+            Logger.info("BLE link up key=#{key_prefix(key)} role=#{role}")
+
             state = %{
               state
               | links: Map.put(state.links, ble_link, link),
@@ -863,7 +871,8 @@ defmodule HighWire.Ble do
 
   defp ble_down(state, ble_link, reason) do
     case Map.get(state.links, ble_link) do
-      %{pid: pid} ->
+      %{pid: pid} = link ->
+        state = put_in(state, [:links, ble_link], Map.put(link, :down_reason, reason))
         Link.ble_down(pid, reason)
         state
 
@@ -875,9 +884,11 @@ defmodule HighWire.Ble do
     end
   end
 
-  defp link_down(state, ref, pid) do
+  defp link_down(state, ref, pid, monitor_reason) do
     case Enum.find(state.links, fn {_ble_link, link} -> link.pid == pid and link.ref == ref end) do
-      {ble_link, _link} ->
+      {ble_link, link} ->
+        reason = Map.get(link, :down_reason, monitor_reason)
+        Logger.info("BLE link down key=#{key_prefix(link.key)} reason=#{inspect(reason)}")
         state = %{state | links: Map.delete(state.links, ble_link)}
 
         state =
@@ -915,6 +926,8 @@ defmodule HighWire.Ble do
         state
 
       pending ->
+        Logger.warning("BLE dial failed key=#{key_prefix(key)} reason=#{inspect(reason)}")
+
         cancel_timer(pending.timer)
         state = %{state | pending: Map.delete(state.pending, key)}
         state = cleanup_pending(state, pending)
@@ -956,6 +969,10 @@ defmodule HighWire.Ble do
             state
         end
     end
+  end
+
+  defp key_prefix(key) when is_binary(key) do
+    key |> Base.encode64() |> String.slice(0, 8) |> Kernel.<>("…")
   end
 
   defp cancel_timer(nil), do: :ok
