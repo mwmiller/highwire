@@ -73,7 +73,9 @@ config :memoize, Memoize.CacheStrategy.Eviction,
 
 # The BLE transport. It is off by default and needs an adapter module
 # and an enabled sidecar. `adapter` names the module that implements
-# HighWire.Ble.Adapter; `adapter_opts` passes extra options to it.
+# HighWire.Ble.Adapter; `adapter_opts` passes extra options to it. On
+# macOS, use HighWire.Ble.MacOS (build the helper with
+# scripts/build-ble-macos.sh).
 config :highwire, :ble,
   enabled: false,
   adapter: nil

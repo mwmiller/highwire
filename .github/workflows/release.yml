@@ -383,6 +383,11 @@ jobs:
             : > deps/burrito/src/musl-runtime.so
           fi
 
+      # The macOS BLE helper bundles into priv/ble inside the release.
+      - name: Build the BLE helper (macOS)
+        if: runner.os == 'macOS'
+        run: sh scripts/build-ble-macos.sh
+
       - run: mix release highwire
 
       # A release without its libsodium boots and then cannot post, so a

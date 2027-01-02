@@ -41,6 +41,9 @@ highwire-*.tar
 # smoke tests), never committed.
 /priv/erlbutt/
 
+# The macOS BLE helper — built by scripts/build-ble-macos.sh.
+/priv/ble/highwire-ble-macos
+
 # In case you use Node.js/npm, you want to ignore these.
 npm-debug.log
 /assets/node_modules/
