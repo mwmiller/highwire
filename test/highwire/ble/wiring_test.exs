@@ -113,6 +113,51 @@ defmodule HighWire.Ble.WiringTest do
     assert is_pid(Process.whereis(Sidecar))
   end
 
+  test "turning the switch on and off starts and stops the Ble child" do
+    configured!(test: self())
+
+    Application.put_env(
+      :highwire,
+      :ble,
+      Keyword.put(Application.get_env(:highwire, :ble), :enabled, false)
+    )
+
+    refute Ble.enabled?()
+    assert Process.whereis(Ble) == nil
+
+    assert :ok = Ble.set_enabled(true)
+    assert Ble.enabled?()
+    assert is_pid(Process.whereis(Ble))
+    public = Keys.id_to_public(Identities.active_id())
+    assert_receive {:ble_adapter_started, _adapter, ^public}, 500
+
+    assert :ok = Ble.set_enabled(false)
+    refute Ble.enabled?()
+    refute Process.whereis(Ble)
+  end
+
+  test "a saved setting overrides the config default" do
+    previous = Application.get_env(:highwire, :ble)
+
+    on_exit(fn ->
+      HighWire.Ble.Settings.clear()
+
+      if previous,
+        do: Application.put_env(:highwire, :ble, previous),
+        else: Application.delete_env(:highwire, :ble)
+    end)
+
+    Application.put_env(:highwire, :ble, enabled: false)
+    refute Ble.enabled?()
+
+    HighWire.Ble.Settings.put_enabled(true)
+    assert Ble.enabled?()
+
+    Application.put_env(:highwire, :ble, enabled: true)
+    HighWire.Ble.Settings.put_enabled(false)
+    refute Ble.enabled?()
+  end
+
   test "an identity switch restarts the Ble child with the new public key", %{second: second} do
     configured!(test: self())
 

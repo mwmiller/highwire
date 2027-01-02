@@ -58,7 +58,7 @@ defmodule HighWire.Ble do
 
   use GenServer
 
-  alias HighWire.Ble.{Engine, KnownKeys, Link, Policy}
+  alias HighWire.Ble.{Engine, KnownKeys, Link, Policy, Settings}
   alias HighWire.SSB.{Identities, Keys, Sidecar}
   alias HighWire.Timeline
 
@@ -67,9 +67,19 @@ defmodule HighWire.Ble do
   @default_engine_sync_ms 5_000
   @pending_margin 10_000
 
-  @doc "Whether the BLE transport is configured to run."
+  @doc """
+  Whether the BLE transport is configured to run.
+
+  The saved setting wins; with none saved, the config `enabled` key is the
+  default.
+  """
   @spec enabled?() :: boolean()
-  def enabled?, do: Keyword.get(config(), :enabled, false)
+  def enabled? do
+    case Settings.enabled() do
+      enabled when is_boolean(enabled) -> enabled
+      nil -> Keyword.get(config(), :enabled, false)
+    end
+  end
 
   @doc "The configured adapter module, or nil."
   @spec adapter() :: module() | nil
@@ -129,6 +139,19 @@ defmodule HighWire.Ble do
         :retry_base_ms,
         :retry_max_ms
       ])
+  end
+
+  @doc """
+  Save the on/off setting and start or stop the BLE child to match.
+
+  Returns the result of starting or stopping the child.
+  """
+  @spec set_enabled(boolean()) :: :ok | {:error, term()}
+  def set_enabled(enabled) when is_boolean(enabled) do
+    case Settings.put_enabled(enabled) do
+      :ok -> if enabled, do: start_child(), else: stop_child()
+      {:error, _reason} = error -> error
+    end
   end
 
   @doc "Start the BLE child under the application supervisor when configured."

@@ -17,6 +17,7 @@ defmodule HighWireWeb.SettingsLive do
 
   use HighWireWeb, :live_view
 
+  alias HighWire.Ble
   alias HighWireWeb.Components.{Nav, Shell}
 
   @modes ["system", "light", "dark"]
@@ -49,8 +50,17 @@ defmodule HighWireWeb.SettingsLive do
        modes: @modes,
        font_sizes: @font_sizes,
        font_families: @font_families,
-       version: HighWire.version()
+       version: HighWire.version(),
+       ble_enabled: Ble.enabled?(),
+       ble_available: not is_nil(Ble.adapter())
      )}
+  end
+
+  @impl true
+  def handle_event("ble-toggle", params, socket) do
+    enabled = params["ble"] == "on"
+    _ = Ble.set_enabled(enabled)
+    {:noreply, assign(socket, ble_enabled: Ble.enabled?())}
   end
 
   # Nothing should message this page, but a live view that matches only
@@ -68,6 +78,7 @@ defmodule HighWireWeb.SettingsLive do
         <Nav.rail_link href="#appearance">Appearance</Nav.rail_link>
         <Nav.rail_link href="#notifications">Notification options</Nav.rail_link>
         <Nav.rail_link href="#writing">Writing</Nav.rail_link>
+        <Nav.rail_link href="#bluetooth">Bluetooth</Nav.rail_link>
         <Nav.rail_link href="#information">Information</Nav.rail_link>
       </:rail>
 
@@ -168,6 +179,34 @@ defmodule HighWireWeb.SettingsLive do
                 class="mt-0.5 h-4 w-4 rounded border-edge accent-accent"
               /> Enable spellchecking in text fields
             </label>
+
+            <h2
+              id="bluetooth"
+              class="mt-8 border-b border-edge pb-2 text-sm font-semibold uppercase tracking-wide text-sub"
+            >
+              Bluetooth
+            </h2>
+
+            <p class="mt-3 text-sm text-dim">
+              Connect to nearby peers over Bluetooth when the internet is not available.
+            </p>
+
+            <form id="ble-form" phx-change="ble-toggle" class="mt-3">
+              <label class="flex items-start gap-2 text-sm text-dim">
+                <input
+                  type="checkbox"
+                  name="ble"
+                  value="on"
+                  checked={@ble_enabled}
+                  disabled={not @ble_available}
+                  class="mt-0.5 h-4 w-4 rounded border-edge accent-accent"
+                /> Use Bluetooth transport
+              </label>
+            </form>
+
+            <p :if={not @ble_available} id="ble-unavailable" class="mt-2 text-xs text-dim">
+              No Bluetooth adapter is available in this build.
+            </p>
 
             <h2
               id="information"
